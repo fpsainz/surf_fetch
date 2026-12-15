@@ -1,0 +1,106 @@
+# Firmware: CrowPanel ESP32-S3 5.79" (792x272)
+
+Mostra no e-paper as telas que a GitHub Action publica no Pages:
+`https://fpsainz.github.io/surf_fetch/<pico>/<tela>`, framebuffers 1bpp de 26 928 bytes.
+
+## 1. Wi-Fi
+
+As credenciais ficam em `src/secrets.h`, que está no `.gitignore` e nunca vai para o git:
+
+```bash
+cd firmware
+cp src/secrets.h.example src/secrets.h
+# edite src/secrets.h: WIFI_SSID e WIFI_PASSWORD
+```
+
+Sem esse arquivo, o build para com uma mensagem dizendo o que fazer.
+
+## 2. Build e upload (PlatformIO)
+
+Pela linha de comando, dentro de `firmware/`:
+
+```bash
+pio run                      # compila
+pio run -t upload            # grava (cabo USB-C na porta do ESP32-S3)
+pio device monitor           # log serial, 115200
+```
+
+No VS Code, abra a pasta `firmware/` (ou use o menu do PlatformIO) e use
+**Build**, **Upload** e **Monitor** na barra de status.
+
+Se o upload não achar a porta, segure **BOOT**, toque em **RESET** e solte o BOOT
+para entrar no modo de gravação. Depois do upload, aperte **RESET**.
+
+No WSL, a porta USB precisa ser repassada com o `usbipd` (`usbipd attach --wsl --busid …`)
+ou o upload pode ser feito pelo PlatformIO do Windows.
+
+## Uso
+
+| Botão | Ação |
+|---|---|
+| Rotativo para cima | tela anterior |
+| Rotativo para baixo | próxima tela (`forecast` → `forecast_14d` → `weather`) |
+| Clique curto no rotativo / EXIT | troca o pico (`quebra-mar` ↔ `morro-do-maluf`) |
+| **Clique longo (segure ~2 s)** no rotativo / EXIT | **força a atualização** da tela atual |
+
+O pico e a tela escolhidos ficam salvos na NVS e sobrevivem a reset e falta de energia.
+Depois de um clique, o painel fica acordado por 15 s esperando novos cliques e volta a
+dormir.
+
+**Clique longo:** funciona com o painel dormindo ou acordado. Segure o clique do rotativo
+ou o EXIT até a tela começar a atualizar (2 s; não precisa soltar antes). O firmware
+ignora o cache local e o ETag, liga o Wi-Fi e baixa a versão mais recente da tela atual.
+Ele também fura o cache de ~10 min do CDN do Pages. O arquivo só é aceito com exatamente
+26 928 bytes, e a tela é sempre redesenhada, para confirmar o clique. Se o download
+falhar, aparece "Falha ao atualizar" por 3 s e volta a última cópia boa.
+
+## Como economiza bateria
+
+- **Deep sleep** até o próximo **HH:25** (UTC-3, relógio acertado por NTP). Ele só acorda
+  nas horas em que a Action publica (00h, 03h e 06h às 21h), 10 min depois do cron
+  das HH:15. Se o cron mudar, ajuste `UPDATE_HOURS` em `src/main.cpp`.
+- **GET condicional** com `If-None-Match`: se o `.bin` não mudou, o servidor responde
+  **304** sem corpo e a tela não pisca. Mesmo com um 200, se os bytes forem iguais aos que
+  já estão no painel (CRC32), não há refresh.
+- **Cache na flash** (LittleFS): cada uma das 6 telas fica salva com o seu ETag. Trocar de
+  tela por botão usa a cópia local, sem ligar o Wi-Fi, se ela foi validada depois da
+  última publicação. Se não, baixa (ou valida com 304) antes de desenhar.
+- O canal e o BSSID do roteador ficam na memória RTC, e a reconexão pula a varredura.
+- O painel é desligado (GPIO 7 em LOW, mantido durante o sono) depois de cada refresh.
+
+## Rede de segurança
+
+- **Limite rígido de 45 s acordado sem interação.** Uma tarefa independente, em outro
+  núcleo, põe o chip em deep sleep quando o prazo vence, mesmo no meio de um GET, de um
+  handshake TLS ou de uma espera pelo BUSY do painel. O GPIO 7 vai para LOW e fica travado
+  assim durante o sono. Cada clique renova o prazo.
+- **Watchdog de tarefas (60 s).** Se nem essa tarefa rodar, o chip reinicia. Depois de um
+  reset por watchdog, pânico ou queda de tensão (brownout), o firmware não tenta nada:
+  volta direto a dormir até o próximo horário, para um defeito não virar um laço que
+  drena a bateria.
+- Os tempos de Wi-Fi (5 s + 12 s), NTP (5 s) e HTTP (10 s) cabem nesse orçamento no caso
+  normal.
+- Um botão preso em LOW deixa de gerar cliques e fica fora do despertar até ser solto.
+
+Se o Wi-Fi ou o download falhar, a tela continua com a última imagem. Cada tela traz a
+hora da coleta no cabeçalho, então dá para ver se o dado está velho.
+
+## Versões fixas
+
+O `platformio.ini` fixa a plataforma (`espressif32@9.0.0`, core Arduino 4.0 / ESP-IDF 6.1),
+o pacote do framework e as bibliotecas (GxEPD2 1.6.9, Adafruit GFX 2.0.1, Adafruit
+BusIO 1.17.4), então o build é o mesmo hoje e daqui a um ano. Para atualizar, mude as
+versões ali e teste na placa.
+
+## Pinos
+
+| Função | GPIO |
+|---|---|
+| Alimentação do painel | 7 |
+| SPI MOSI / CLK / CS | 11 / 12 / 45 |
+| DC / RST / BUSY | 46 / 47 / 48 |
+| Rotativo cima / baixo / clique | 1 / 2 / 3 |
+| EXIT | 6 |
+
+Driver: `GxEPD2_579_GDEY0579T93` (SSD1683, 792x272). O `.bin` usa bit 1 = preto e é
+desenhado com `drawBitmap(..., GxEPD_BLACK)`.

@@ -18,3 +18,7 @@ output/
 # Videos de observacao (ficam so na maquina local)
 observations/inbox/
 observations/processed/
+
+# Firmware: credenciais Wi-Fi e build do PlatformIO
+firmware/src/secrets.h
+firmware/.pio/
