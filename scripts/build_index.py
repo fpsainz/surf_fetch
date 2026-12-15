@@ -31,6 +31,8 @@ h1{font-size:20px;margin:0 0 12px}
 footer{font-size:12px;color:#666;margin-top:16px}
 .status{font-size:12px;color:#555;margin:-6px 0 12px}
 .status ul{margin:4px 0 0;padding-left:18px;color:#8a4b00}
+h2.region{font-size:17px;margin:22px 0 10px;border-bottom:2px solid #111;padding-bottom:4px}
+h2.region small{font-weight:400;color:#666}
 """
 
 
@@ -46,7 +48,7 @@ def status_html(outdir: Path) -> str:
     line = f"última execução completa: {html.escape(last)} · gerado {html.escape(gen)}"
     if st.get("run_url"):
         line += f' · <a href="{html.escape(st["run_url"])}">execução</a>'
-    line += ' · <a href="status.json">status.json</a>'
+    line += ' · <a href="status.json">status.json</a> · <a href="spots_index.json">picos</a>'
     if (outdir / "history" / "index.json").exists():
         line += ' · <a href="history/index.json">histórico</a>'
     items = "".join(f"<li>{html.escape(w)}</li>" for w in warns)
@@ -85,16 +87,18 @@ def card(key: str, spot: dict, outdir: Path) -> str:
 
 def main(outdir: Path = ROOT / "output", spots_file: Path = ROOT / "spots.json") -> Path:
     spots = {k: v for k, v in json.loads(spots_file.read_text()).items() if not k.startswith("_")}
-    body = "\n".join(card(k, v, outdir) for k, v in spots.items())
+    regions: dict[str, list[str]] = {}
+    for k, v in spots.items():  # sections in order of first appearance in spots.json
+        regions.setdefault(v.get("region") or "Outros", []).append(card(k, v, outdir))
+    body = "\n".join(f'<h2 class="region">{html.escape(r)} <small>({len(cs)})</small></h2>'
+                     f'<div class="grid">{"".join(cs)}</div>' for r, cs in regions.items())
     page = f"""<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>surf_fetch</title><style>{CSS}</style></head>
 <body><h1>surf_fetch: previsões</h1>
 {status_html(outdir)}
-<div class="grid">
 {body}
-</div>
 <footer>Três telas 1-bit 792x272 (CrowPanel 5.79") por pico: surf hoje (forecast.bin),
 surf 14 dias (forecast_14d.bin) e tempo (weather.bin). JSON = dados para o ESP32 (schema v5:
 blocos, marés, clima com umidade, UV e nascer/pôr do sol, alerta de swell, 14 dias, séries de

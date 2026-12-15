@@ -16,6 +16,34 @@ body:
       options:
         - quebra-mar
         - morro-do-maluf
+        - sao-vicente-itarare
+        - guaruja-tombo
+        - guaruja-asturias
+        - guaruja-pitangueiras
+        - guaruja-enseada
+        - guaruja-pernambuco
+        - peruibe-guarau
+        - itanhaem-praia-dos-sonhos
+        - itanhaem-cibratel
+        - mongagua
+        - praia-grande-canto-do-forte
+        - bertioga-riviera
+        - boraceia
+        - juquehy
+        - barra-do-sahy
+        - baleia
+        - camburi
+        - boicucanga
+        - maresias
+        - pauba
+        - guaeca
+        - ubatuba-maranduba
+        - ubatuba-sape
+        - ubatuba-toninhas
+        - ubatuba-praia-grande
+        - itamambuca
+        - ubatuba-vermelha-do-norte
+        - ubatuba-felix
     validations:
       required: true
   - type: input

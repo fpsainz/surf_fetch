@@ -22,6 +22,7 @@ import logging
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from datetime import datetime, timezone
@@ -88,9 +89,32 @@ def try_surfline(cfg: dict) -> dict:
     return surfline.fetch(cfg["surfline_spot_id"], sess=sess)
 
 
+# --all --provider openmeteo fills this with one batched download for every spot
+# (openmeteo.fetch_many); try_openmeteo takes its spot's result from here.
+OM_PREFETCH: dict[str, dict | ProviderError] = {}
+_METAR_CACHE: dict[tuple[str, float], dict | None] = {}
+
+
+def prefetch_openmeteo(cfgs: list[dict]) -> None:
+    pts = [{"key": c["key"], "lat": c["lat"], "lon": c["lon"], "tz": c.get("tz") or "GMT",
+            "datum_offset": float(c["tide_datum_offset"])}
+           for c in cfgs if c.get("lat") is not None and c.get("lon") is not None]
+    t0 = time.monotonic()
+    OM_PREFETCH.update(openmeteo.fetch_many(pts))
+    bad = [k for k, v in OM_PREFETCH.items() if isinstance(v, ProviderError)]
+    log.warning("open-meteo: %d spots in %d batch(es), %.1f s%s", len(pts),
+                -(-len(pts) // openmeteo.BATCH_SIZE), time.monotonic() - t0,
+                f", failed: {', '.join(bad)}" if bad else "")
+
+
 def try_openmeteo(cfg: dict) -> dict:
     if cfg.get("lat") is None or cfg.get("lon") is None:
         raise ProviderError("open-meteo needs lat/lon (spots.json or --lat/--lon)")
+    pre = OM_PREFETCH.pop(cfg["key"], None)
+    if isinstance(pre, dict):
+        return pre
+    if pre is not None:  # its batch failed: one more try on its own
+        log.warning("open-meteo batch failed for %s (%s): retrying alone", cfg["key"], pre)
     log.info("open-meteo: tide_datum_offset=%s", cfg["tide_datum_offset"])
     return openmeteo.fetch(cfg["lat"], cfg["lon"], datum_offset=float(cfg["tide_datum_offset"]),
                            tz=cfg.get("tz") or "GMT")
@@ -207,7 +231,10 @@ def run_spot(cfg: dict, args, html=None) -> int:
     tide_source = apply_tide_model(cfg, res)
     live = None
     if cfg.get("metar"):
-        live = metar.live_wind(cfg["metar"], now, float(cfg.get("metar_max_age_min", metar.MAX_AGE_MIN)))
+        icao, max_age = cfg["metar"], float(cfg.get("metar_max_age_min", metar.MAX_AGE_MIN))
+        if (icao, max_age) not in _METAR_CACHE:  # several spots share SBST: one request per run
+            _METAR_CACHE[(icao, max_age)] = metar.live_wind(icao, now, max_age)
+        live = _METAR_CACHE[(icao, max_age)]
         log.info("metar %s: %s", cfg["metar"],
                  f"{live['kt']:.0f}kt {live['dir']} ({live['age_min']} min old)" if live else "not used")
     q = quality.analyze(res, prof, cfg["tz"], now, live_wind=live)
@@ -265,19 +292,27 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
     spots = load_spots(args.spots_file)
+    OM_PREFETCH.clear()  # both caches live for one run only
+    _METAR_CACHE.clear()
     if args.all:
         if args.out or args.spot or args.spot_id:
             raise SystemExit("--all can't be combined with --out/--spot/--spot-id")
         cfgs = [resolve_spot(args, spots, key) for key in spots]
     else:
         cfgs = [resolve_spot(args, spots)]
+    if args.all and args.provider == "openmeteo":
+        prefetch_openmeteo(cfgs)
+    t0 = time.monotonic()
     with contextlib.ExitStack() as stack:
         html = None
         if args.render and args.engine == "html":
             from surf import render_html
             html = stack.enter_context(render_html.HtmlRenderer())  # one Chromium for every spot
         # exit 1 if any spot failed (its previous files are kept)
-        return max([run_spot(cfg, args, html) for cfg in cfgs])
+        rc = max([run_spot(cfg, args, html) for cfg in cfgs])
+    if len(cfgs) > 1:
+        log.warning("%d spots processed in %.1f s", len(cfgs), time.monotonic() - t0)
+    return rc
 
 
 if __name__ == "__main__":

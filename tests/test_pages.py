@@ -114,3 +114,24 @@ def test_cli_requires_args():
         pages.main(["restore"])
     with pytest.raises(SystemExit):
         pages.main(["finalize"])
+
+
+def test_finalize_writes_spots_index(tmp_path):
+    pages.finalize(tmp_path, SPOTS, run_start=0, now=datetime(2026, 12, 15, 12, tzinfo=timezone.utc))
+    rows = json.loads((tmp_path / "spots_index.json").read_text())
+    spots = {k: v for k, v in json.loads(SPOTS.read_text()).items() if not k.startswith("_")}
+    assert [r["slug"] for r in rows] == list(spots)
+    assert set(rows[0]) == {"slug", "name", "region"} and rows[0]["name"] == "Quebra-Mar"
+    assert b" " not in (tmp_path / "spots_index.json").read_bytes().split(b'"name"')[0]  # compact
+
+
+def test_history_only_for_flagged_spots(tmp_path):
+    keys = pages.history_keys(SPOTS)
+    assert keys == ["quebra-mar", "morro-do-maluf"]
+    for k in ("quebra-mar", "maresias"):
+        (tmp_path / k).mkdir()
+        (tmp_path / k / "forecast.json").write_text(json.dumps(forecast("quebra-mar")))
+    now = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+    pages.finalize(tmp_path, SPOTS, run_start=0, now=now)
+    lines = (tmp_path / "history" / "forecasts_2026-12.jsonl").read_text().splitlines()
+    assert [json.loads(x)["spot"] for x in lines] == ["quebra-mar"]  # maresias: no history flag

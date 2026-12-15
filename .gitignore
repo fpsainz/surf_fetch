@@ -22,3 +22,6 @@ observations/processed/
 # Firmware: credenciais Wi-Fi e build do PlatformIO
 firmware/src/secrets.h
 firmware/.pio/
+
+# Calibração offline (scripts/calibrate_sp.py): páginas baixadas e relatórios locais
+calibration/

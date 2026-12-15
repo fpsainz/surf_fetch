@@ -1,0 +1,53 @@
+name: Weekly calibration
+
+# Once a week: our engine vs Waves vs Surfline for the two field-calibrated spots.
+# Saves the comparison as an artifact and in the job summary; never touches
+# spots.json, never deploys. A blocked source (Surfline answers a Cloudflare 403
+# from datacenter networks) is recorded in status.json and the run still succeeds.
+
+on:
+  schedule:
+    - cron: "40 9 * * 1"   # Monday 06:40 BRT, away from the hourly forecast runs (:15)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calibration
+  cancel-in-progress: false
+
+jobs:
+  calibrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # >= v6.0.3 is required: this repository uses SHA-256 object format.
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # Only what the calibration imports (requests); no browser, no Pillow.
+      - name: Install requests (pinned in requirements.txt)
+        run: pip install "$(grep -E '^requests==' requirements.txt | cut -d' ' -f1)"
+
+      - name: Compare (quebra-mar, morro-do-maluf)
+        run: python scripts/calibrate_sp.py --spots quebra-mar,morro-do-maluf --delay 8
+
+      - name: Status of the sources
+        if: always()
+        run: cat calibration/status.json || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: calibration-${{ github.run_id }}
+          path: |
+            calibration/comparison.csv
+            calibration/calibration_report.csv
+            calibration/pairs.csv
+            calibration/status.json
+          if-no-files-found: warn
+          retention-days: 90

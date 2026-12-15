@@ -20,6 +20,13 @@ after ~10 days and GFS-Wave covers all 14; hours a model leaves null are dropped
 from that member, so the tail is US-only instead of "blended with zero".
 The same weather call also brings temperature/weather code (hourly) and the
 daily summary used by the 14-day strip (`parse_weather`).
+
+Batching (`fetch_many`): both APIs take comma-separated coordinate lists and answer
+with one payload per location, in order. Spots go in batches of BATCH_SIZE, so
+~30 spots cost a handful of HTTP requests instead of ~90. Quota is still counted
+per location by Open-Meteo; batching saves latency, not quota. A wave model that
+has no data at ANY point of a batch fails the whole request (HTTP 400), so the
+EU/US fallback runs per batch. A failed batch only marks its own spots as failed.
 """
 from __future__ import annotations
 
@@ -46,6 +53,7 @@ DAILY_VARS = ("temperature_2m_max", "temperature_2m_min", "precipitation_probabi
 # UV: ecmwf_ifs025 returns only nulls at Santos (2026-12), so UV comes from GFS alone
 # (a model whose column is all null is left out of the blend by _pick).
 FORECAST_DAYS = 14
+BATCH_SIZE = 15  # locations per request (URL stays short; one bad batch hurts few spots)
 
 MARINE_EU = ("best_match",)
 MARINE_US = ("ncep_gfswave016", "ncep_gfswave025")
@@ -255,20 +263,34 @@ def parse_weather(weather: dict) -> dict:
 
 
 # ------------------------------------------------------------------- fetch
-def _first_with_data(sess, models: tuple[str, ...], params: dict) -> tuple[str, dict] | None:
+def _coords(points: list[dict]) -> dict:
+    return {"latitude": ",".join(f"{p['lat']:.5f}" for p in points),
+            "longitude": ",".join(f"{p['lon']:.5f}" for p in points)}
+
+
+def _get_many(sess, url: str, params: dict, n: int) -> list[dict]:
+    """GET for n locations -> n payloads (a single location answers with a dict)."""
+    payload = get_json(sess, url, params)
+    payloads = payload if isinstance(payload, list) else [payload]
+    if len(payloads) != n:
+        raise ProviderError(f"GET {url}: {len(payloads)} payloads for {n} locations")
+    return payloads
+
+
+def _first_with_data(sess, models: tuple[str, ...], params: dict, n: int) -> tuple[str, list[dict]] | None:
     for m in models:
         try:
-            payload = get_json(sess, MARINE_URL, {**params, "models": m})
+            payloads = _get_many(sess, MARINE_URL, {**params, "models": m}, n)
         except ProviderError as e:
             log.info("open-meteo marine %s unavailable: %s", m, e)
             continue
-        if _has_waves(payload):
-            return m, payload
-        log.info("open-meteo marine %s: no data at this point", m)
+        if any(_has_waves(p) for p in payloads):
+            return m, payloads
+        log.info("open-meteo marine %s: no data at these points", m)
     return None
 
 
-def weather_params(lat: float, lon: float, *, days: int = FORECAST_DAYS, tz: str = "GMT") -> dict:
+def weather_params(lat, lon, *, days: int = FORECAST_DAYS, tz: str = "GMT") -> dict:
     return {"latitude": lat, "longitude": lon, "timeformat": "unixtime", "forecast_days": days,
             "timezone": tz, "hourly": ",".join(WIND_VARS + WX_HOURLY), "daily": ",".join(DAILY_VARS),
             "wind_speed_unit": "kn", "models": ",".join(WIND_MODELS.values())}
@@ -280,24 +302,63 @@ def fetch_weather(lat: float, lon: float, *, days: int = FORECAST_DAYS, tz: str 
     return parse_weather(get_json(sess, WEATHER_URL, weather_params(lat, lon, days=days, tz=tz)))
 
 
+def _fetch_batch(sess, points: list[dict], days: int, tz: str) -> dict[str, dict | ProviderError]:
+    n = len(points)
+    common = {**_coords(points), "timeformat": "unixtime", "forecast_days": days, "timezone": tz}
+    mparams = {**common, "hourly": MARINE_VARS, "cell_selection": "sea"}
+    members = {}
+    for tag, models in (("eu", MARINE_EU), ("us", MARINE_US)):
+        got = _first_with_data(sess, models, mparams, n)
+        if got:
+            members[tag] = got
+    if not members:
+        raise ProviderError("no Open-Meteo wave model has data for these points")
+    weather = _get_many(sess, WEATHER_URL, weather_params(common["latitude"], common["longitude"],
+                                                           days=days, tz=tz), n)
+    out = {}
+    for i, p in enumerate(points):
+        marine = {tag: pl[i] for tag, (_, pl) in members.items() if _has_waves(pl[i])}
+        try:
+            if not marine:
+                raise ProviderError("no Open-Meteo wave model has data for this point")
+            used = [members[tag][0] for tag in marine]
+            used += [WIND_MODELS[k] for k in _wind_members(weather[i])]
+            res = parse(marine, weather[i], datum_offset=float(p.get("datum_offset") or 0.0))
+            out[p["key"]] = {"source": SOURCE, **res, "models_used": used, "extra": {}}
+        except ProviderError as e:
+            out[p["key"]] = e
+    return out
+
+
+def fetch_many(points: list[dict], *, days: int = FORECAST_DAYS, batch_size: int = BATCH_SIZE,
+               sess=None) -> dict[str, dict | ProviderError]:
+    """14 days of waves + wind + weather for many spots, batched.
+
+    points: [{"key", "lat", "lon", "datum_offset"?, "tz"?}] -> {key: result | ProviderError}.
+    Spots are grouped by tz (days start at local midnight) and sent batch_size at a time;
+    a batch that fails marks only its own spots with the error."""
+    sess = sess or make_session()
+    by_tz: dict[str, list[dict]] = {}
+    for p in points:
+        by_tz.setdefault(p.get("tz") or "GMT", []).append(p)
+    out: dict[str, dict | ProviderError] = {}
+    for tz, group in by_tz.items():
+        for k in range(0, len(group), batch_size):
+            chunk = group[k:k + batch_size]
+            try:
+                out.update(_fetch_batch(sess, chunk, days, tz))
+            except ProviderError as e:
+                log.warning("open-meteo batch of %d spots failed: %s", len(chunk), e)
+                out.update({p["key"]: e for p in chunk})
+    return out
+
+
 def fetch(lat: float, lon: float, *, datum_offset: float = 0.0, days: int = FORECAST_DAYS,
           tz: str = "GMT", sess=None) -> dict:
-    """14 days of waves + wind + weather. `tz` makes days start at local midnight
+    """One spot (a batch of one). `tz` makes days start at local midnight
     (timestamps stay unix) so the daily summary lines up with local dates."""
-    sess = sess or make_session()
-    common = {"latitude": lat, "longitude": lon, "timeformat": "unixtime", "forecast_days": days,
-              "timezone": tz}
-    mparams = {**common, "hourly": MARINE_VARS, "cell_selection": "sea"}
-    marine, used = {}, []
-    for tag, models in (("eu", MARINE_EU), ("us", MARINE_US)):
-        got = _first_with_data(sess, models, mparams)
-        if got:
-            used.append(got[0])
-            marine[tag] = got[1]
-    if not marine:
-        raise ProviderError("no Open-Meteo wave model has data for this point")
-    weather = get_json(sess, WEATHER_URL, weather_params(lat, lon, days=days, tz=tz))
-    winds = _wind_members(weather)
-    used += [WIND_MODELS[k] for k in winds]
-    res = parse(marine, weather, datum_offset=datum_offset)
-    return {"source": SOURCE, **res, "models_used": used, "extra": {}}
+    res = fetch_many([{"key": "spot", "lat": lat, "lon": lon, "datum_offset": datum_offset, "tz": tz}],
+                     days=days, sess=sess)["spot"]
+    if isinstance(res, ProviderError):
+        raise res
+    return res

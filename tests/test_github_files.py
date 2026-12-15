@@ -46,3 +46,20 @@ def test_issue_form():
         assert by_id[k]["validations"]["required"] is True
     for b in f["body"]:
         assert b["type"] in {"markdown", "input", "textarea", "dropdown", "checkboxes"}
+
+
+def test_weekly_calibration_workflow():
+    w = load(".github/workflows/weekly_calibration.yml")
+    on = w.get("on", w.get(True))
+    assert len(on["schedule"]) == 1 and "workflow_dispatch" in on
+    minute, hour, dom, month, dow = on["schedule"][0]["cron"].split()
+    assert dow != "*" and minute != "15"  # weekly, not on top of the hourly forecast runs
+    assert w["permissions"] == {"contents": "read"}  # never pushes, never deploys
+    steps = w["jobs"]["calibrate"]["steps"]
+    assert steps[0]["uses"] == "actions/checkout@v7"
+    runs = " ".join(s.get("run", "") for s in steps)
+    assert "calibrate_sp.py --spots quebra-mar,morro-do-maluf" in runs
+    assert "spots.json" not in runs and "git push" not in runs
+    up = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@"))
+    assert up["if"] == "always()" and "calibration/comparison.csv" in up["with"]["path"]
+    assert "cache" not in up["with"]["path"]  # downloaded pages stay out of the artifact

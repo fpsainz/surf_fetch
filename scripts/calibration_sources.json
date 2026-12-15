@@ -1,0 +1,123 @@
+{
+  "_doc": "Map spot key (spots.json) -> page/ID on the reference sites used by scripts/calibrate_sp.py. waves: path after https://www.waves.com.br/surf/ondas/picos/sp/ (null = the spot is not on Waves). surfline: 24-char spotId (null = unknown; Surfline search is blocked by Cloudflare, add IDs by hand from the spot URL).",
+  "quebra-mar": {
+    "waves": "santos/quebra-mar",
+    "surfline": "5842041f4e65fad6a7708efa"
+  },
+  "morro-do-maluf": {
+    "waves": "guaruja/maluf-pitangueiras",
+    "surfline": "5842041f4e65fad6a7708e8c"
+  },
+  "sao-vicente-itarare": {
+    "waves": "sao-vicente/teleferico",
+    "surfline": null
+  },
+  "guaruja-tombo": {
+    "waves": "guaruja/tombo",
+    "surfline": null
+  },
+  "guaruja-asturias": {
+    "waves": "guaruja/asturias",
+    "surfline": null
+  },
+  "guaruja-pitangueiras": {
+    "waves": "guaruja/ilha-pitangueiras",
+    "surfline": null
+  },
+  "guaruja-enseada": {
+    "waves": "guaruja/enseada-meio",
+    "surfline": null
+  },
+  "guaruja-pernambuco": {
+    "waves": "guaruja/pernambuco-meio",
+    "surfline": null
+  },
+  "peruibe-guarau": {
+    "waves": "peruibe/guarau",
+    "surfline": null
+  },
+  "itanhaem-praia-dos-sonhos": {
+    "waves": "itanhaem/sonhos-meio",
+    "surfline": null
+  },
+  "itanhaem-cibratel": {
+    "waves": "itanhaem/cibratel-canto",
+    "surfline": null
+  },
+  "mongagua": {
+    "waves": "mongagua/praia-do-centro",
+    "surfline": null
+  },
+  "praia-grande-canto-do-forte": {
+    "waves": "praia-grande/canto-do-forte",
+    "surfline": null
+  },
+  "bertioga-riviera": {
+    "waves": "bertioga/riviera-meio",
+    "surfline": null
+  },
+  "boraceia": {
+    "waves": "bertioga/boraceia-passarela",
+    "surfline": null
+  },
+  "juquehy": {
+    "waves": "sao-sebastiao/juquei",
+    "surfline": null
+  },
+  "barra-do-sahy": {
+    "waves": "sao-sebastiao/barra-do-sahy",
+    "surfline": null
+  },
+  "baleia": {
+    "waves": "sao-sebastiao/baleia",
+    "surfline": null
+  },
+  "camburi": {
+    "waves": "sao-sebastiao/camburi",
+    "surfline": null
+  },
+  "boicucanga": {
+    "waves": null,
+    "surfline": null
+  },
+  "maresias": {
+    "waves": "sao-sebastiao/maresias",
+    "surfline": null
+  },
+  "pauba": {
+    "waves": "sao-sebastiao/pauba",
+    "surfline": null
+  },
+  "guaeca": {
+    "waves": "sao-sebastiao/guaeca",
+    "surfline": null
+  },
+  "ubatuba-maranduba": {
+    "waves": "caraguatatuba/maramduba",
+    "surfline": null
+  },
+  "ubatuba-sape": {
+    "waves": "ubatuba/sape",
+    "surfline": null
+  },
+  "ubatuba-toninhas": {
+    "waves": "ubatuba/toninhas",
+    "surfline": null
+  },
+  "ubatuba-praia-grande": {
+    "waves": "ubatuba/praia-grande-3",
+    "surfline": null
+  },
+  "itamambuca": {
+    "waves": "ubatuba/itamambuca",
+    "surfline": null
+  },
+  "ubatuba-vermelha-do-norte": {
+    "waves": "ubatuba/vermelha-do-norte",
+    "surfline": null
+  },
+  "ubatuba-felix": {
+    "waves": "ubatuba/felix",
+    "surfline": null
+  }
+}

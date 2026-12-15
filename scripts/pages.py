@@ -9,8 +9,8 @@ must survive between runs is pulled back from the live site first:
             warning; a history file that can't be fetched (network/5xx) ABORTS, so
             a truncated history is never published over the good one.
   finalize  after surf_fetch ran: append one compact JSON line per freshly
-            fetched spot to history/forecasts_YYYY-MM.jsonl, write status.json,
-            build index.html.
+            fetched spot with "history": true to history/forecasts_YYYY-MM.jsonl,
+            write status.json and spots_index.json, build index.html.
 
 History stays out of the git repo (and out of `main`): it only lives on Pages.
 Stdlib only, so it runs before/without the project's dependencies.
@@ -18,6 +18,7 @@ Stdlib only, so it runs before/without the project's dependencies.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import sys
@@ -37,6 +38,8 @@ SPOT_FILES = ("forecast.json", "forecast.png", "forecast.bmp", "forecast.bin",
               "weather.png", "weather.bmp", "weather.bin")
 HISTORY_DIR = "history"
 HISTORY_INDEX = f"{HISTORY_DIR}/index.json"
+RESTORE_WORKERS = 8  # spot files are independent: ~30 spots x 10 files in parallel
+SPOTS_INDEX = "spots_index.json"
 STALE_MIN = 180      # data older than this is flagged (hourly schedule -> 3 missed runs)
 FAIL_ALERT = 3       # consecutive failed fetches that deserve attention
 TZ = "America/Sao_Paulo"
@@ -50,6 +53,12 @@ class RestoreError(RuntimeError):
 
 def spot_keys(spots_file: Path) -> list[str]:
     return [k for k in json.loads(spots_file.read_text()) if not k.startswith("_")]
+
+
+def history_keys(spots_file: Path) -> list[str]:
+    """Spots with "history": true (the field-calibrated ones): only they get history lines."""
+    return [k for k, v in json.loads(spots_file.read_text()).items()
+            if not k.startswith("_") and isinstance(v, dict) and v.get("history")]
 
 
 def download(base_url: str, rel: str, dest: Path, timeout: float = 20) -> bool:
@@ -75,12 +84,16 @@ def _warn(msg: str):
 
 def restore(base_url: str, outdir: Path, spots_file: Path, fetch=download) -> dict:
     got = {"spot_files": 0, "history_files": 0}
-    for key in spot_keys(spots_file):
-        for f in SPOT_FILES:
-            try:
-                got["spot_files"] += fetch(base_url, f"{key}/{f}", outdir / key / f)
-            except Exception as e:  # noqa: BLE001 - a missing preview is not fatal
-                _warn(f"restore {key}/{f} failed: {e}")
+
+    def one(rel: str) -> bool:
+        try:
+            return bool(fetch(base_url, rel, outdir / rel))
+        except Exception as e:  # noqa: BLE001 - a missing preview is not fatal
+            _warn(f"restore {rel} failed: {e}")
+            return False
+    rels = [f"{key}/{f}" for key in spot_keys(spots_file) for f in SPOT_FILES]
+    with concurrent.futures.ThreadPoolExecutor(RESTORE_WORKERS) as pool:
+        got["spot_files"] = sum(pool.map(one, rels))
     try:
         fetch(base_url, "status.json", outdir / "status.json")
     except Exception as e:  # noqa: BLE001
@@ -207,11 +220,23 @@ def _run_url() -> str | None:
     return None
 
 
+# ---------------------------------------------------------------- spot index
+def write_spots_index(outdir: Path, spots_file: Path) -> Path:
+    """spots_index.json: [{slug, name, region}] in spots.json order, for the ESP32 setup page."""
+    spots = {k: v for k, v in json.loads(spots_file.read_text()).items() if not k.startswith("_")}
+    rows = [{"slug": k, "name": v.get("name", k), "region": v.get("region", "")} for k, v in spots.items()]
+    path = outdir / SPOTS_INDEX
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return path
+
+
 def finalize(outdir: Path, spots_file: Path, run_start: int, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     keys = spot_keys(spots_file)
-    appended = append_history(outdir, keys, run_start, now)
+    appended = append_history(outdir, history_keys(spots_file), run_start, now)
     status = write_status(outdir, keys, run_start, now)
+    write_spots_index(outdir, spots_file)
     build_index.main(outdir, spots_file)
     for w in status["warnings"]:
         _warn(w)

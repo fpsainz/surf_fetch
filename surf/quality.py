@@ -67,6 +67,7 @@ class Profile:
     ideal_tide: dict | None = None
     lat: float | None = None
     lon: float | None = None
+    height_factor: float = 1.0  # per-spot calibration of the engine's break height
 
     def attenuation(self, deg: float | None) -> float:
         """Directional factor. Sectors are inclusive integer-degree ranges
@@ -89,7 +90,8 @@ def profile_from_cfg(cfg: dict) -> Profile:
     return Profile(facing=cfg.get("facing"),
                    min_surfable_m=float(cfg.get("min_surfable_m", 0.3)),
                    sectors=sectors, default_factor=default,
-                   ideal_tide=cfg.get("ideal_tide"), lat=cfg.get("lat"), lon=cfg.get("lon"))
+                   ideal_tide=cfg.get("ideal_tide"), lat=cfg.get("lat"), lon=cfg.get("lon"),
+                   height_factor=float(cfg.get("height_factor", 1.0)))
 
 
 # ----------------------------------------------------------- physics pieces
@@ -312,7 +314,7 @@ def evaluate_hour(hour: dict, prof: Profile, tide_series: list) -> dict:
         smin, smax = hour["surf_min"], hour["surf_max"]  # provider knows better
         h = (smin + smax) / 2
     else:
-        h = combine(h1e, h2e, ww, ww_p)
+        h = combine(h1e, h2e, ww, ww_p) * prof.height_factor  # only the engine's own estimate
         smin, smax = surf_range(h, sw1.get("p"))
 
     wt = hour.get("wind_type") or model.wind_type(hour.get("wind_dir"), prof.facing)

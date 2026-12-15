@@ -88,9 +88,37 @@ anterior desse pico **não** é sobrescrito, então o ESP32 continua com o últi
 | `tide_datum_offset` | metros somados à maré do Open-Meteo (nível médio) para aproximar o Zero Hidrográfico, usado quando o harmônico está desligado |
 | `metar` / `metar_max_age_min` | estação METAR cujo vento substitui o do bloco atual se a observação tiver até N minutos (padrão 90) |
 | `swell_attenuation` | *(legado)* fator único, usado quando não há setores |
+| `history` | *(opcional)* `true` = o pico ganha uma linha por execução no histórico do Pages; só os calibrados com observações |
+| `region` | grupo do pico (`Baixada e Guarujá`, `Litoral Sul`, `Bertioga e São Sebastião`, `Ubatuba`), usado no `index.html` e no `spots_index.json` |
+| `height_factor` | *(padrão 1.0)* multiplica a altura de arrebentação calculada pelo motor, para o ajuste fino por pico depois da calibração |
+| `_nota` | por que algum valor do pico é estimado (ignorado pelo código) |
 
-Atenuação e `tide_datum_offset` valem **só** para dados do Open-Meteo. A altura de
-arrebentação do Surfline já é medida no pico e passa sem alteração.
+Atenuação, `height_factor` e `tide_datum_offset` valem **só** para dados do Open-Meteo. A
+altura de arrebentação do Surfline já é medida no pico e passa sem alteração.
+
+#### Catálogo do litoral de SP (30 picos)
+
+| região | picos |
+|---|---|
+| Baixada e Guarujá | Quebra-Mar, Morro do Maluf, Itararé, Tombo, Astúrias, Pitangueiras, Enseada, Pernambuco |
+| Litoral Sul | Guaraú, Praia dos Sonhos, Cibratel, Mongaguá, Canto do Forte |
+| Bertioga e São Sebastião | Riviera de São Lourenço, Boraceia, Juquehy, Barra do Sahy, Baleia, Camburi, Boiçucanga, Maresias, Paúba, Guaecá |
+| Ubatuba | Maranduba, Sapê, Toninhas, Praia Grande, Itamambuca, Vermelha do Norte, Félix |
+
+Quebra-Mar e Morro do Maluf continuam com o perfil calibrado à mão. Os outros 28 foram
+montados assim (2026-12-15):
+
+- **Posição:** a do pico no Waves, levada a ~150 m da linha de costa do OpenStreetMap mais
+  próxima. Boiçucanga não existe no Waves e veio do OSM.
+- **`facing`:** perpendicular à linha de costa do OSM (±400 m), apontando para o mar.
+  Onde a costa em volta é de costão e o cálculo fica instável (Astúrias, Camburi,
+  Boiçucanga, Paúba), o valor foi estimado e o motivo está em `_nota`: **confira no mapa**.
+- **Atenuação:** um modelo genérico em volta do `facing` (±30°: 0,85, ±60°: 0,6,
+  ±90°: 0,35, resto 0,2), com `min_surfable_m` 0,4 e `height_factor` 1,0. A diferença de
+  exposição entre picos fica para a calibração (`scripts/calibrate_sp.py`).
+- **Maré:** harmônica de Santos na Baixada, no Guarujá e no Litoral Sul. Mais ao norte,
+  curva do Open-Meteo + 0,7 m (estimativa do zero hidrográfico).
+- **METAR SBST** só nos picos a até ~15 km da estação.
 
 ## Motor de qualidade (`surf/quality.py`)
 
@@ -597,8 +625,13 @@ Se o checkout voltar a falhar, a alternativa é trocar o passo por um
   volta do :10, então a coleta pega uma observação de ~15 min, bem dentro da trava de 90.
 - O GitHub pode atrasar agendamentos em horários de pico, e **desativa o cron após 60
   dias sem atividade no repositório** (um commit qualquer reativa).
-- São 18 execuções por dia, de cerca de 1 min cada. Em repositório privado isso dá
-  ~550 min/mês, dentro dos 2 000 do plano grátis.
+- São 18 execuções por dia. Com 30 picos, a coleta no Open-Meteo leva ~5 s (2 lotes) e o
+  motor + 90 telas ~22 s. O repositório é público, então os minutos do Actions são
+  gratuitos.
+- **Cota do Open-Meteo:** ela conta por local, não por requisição, então o lote economiza
+  tempo e não cota. Uma execução pesa cerca de 30 × (1,1 + 1,1 + 3,4) ≈ 170 chamadas
+  (o clima tem ~34 variáveis), ou ~3 000 por dia, abaixo do limite de 10 000/dia do
+  plano gratuito.
 
 ### O que o job faz
 1. Instala as dependências fixadas, o **Chromium headless** do Playwright e roda os
@@ -615,12 +648,17 @@ Se o checkout voltar a falhar, a alternativa é trocar o passo por um
    - Erro de rede ao restaurar o **histórico** aborta o job, para não publicar um site
      que apagaria meses acumulados.
    - Erro ao restaurar um arquivo de pico só gera aviso.
-3. `python surf_fetch.py --all --provider openmeteo --render -v`. O Surfline saiu do
+3. `python surf_fetch.py --all --provider openmeteo --render -v`. Com `--all`, o
+   Open-Meteo é baixado **em lotes** de até 15 picos por requisição (`fetch_many` em
+   `surf/openmeteo.py`): marinho EU, marinho US e clima, com fallback por lote. Um lote
+   que falha só afeta os próprios picos, e cada um deles ainda tenta sozinho. O METAR
+   SBST é pedido uma vez por execução. O Surfline saiu do
    agendamento porque devolve 403 do Cloudflare em toda execução; continua disponível
    na CLI para uso manual. Se algum pico falhar, o job segue, e o passo seguinte
    registra a falha.
 4. **`python scripts/pages.py finalize`** anexa uma linha por pico ao histórico do mês,
-   escreve o `status.json`, gera o `index.html` (via `scripts/build_index.py`) e emite
+   escreve o `status.json` e o `spots_index.json`, gera o `index.html` (via
+   `scripts/build_index.py`, com uma seção por região) e emite
    `::warning::` na execução para cada alerta.
 5. `upload-pages-artifact` publica `output/`, e o job `deploy` usa `deploy-pages` no
    environment `github-pages`.
@@ -672,8 +710,12 @@ linha são:
 
 Cada bloco de `b` é uma lista de colunas, na ordem descrita em `history/index.json`:
 `ts, h_min, h_max, period, swell_dir, wind_kt, wind_dir, wind_type, score, confidence`.
-Esse índice também lista os arquivos mensais existentes. São ~18 execuções × 2 picos
-× 31 dias, o que dá ≈ 0,9 MB/mês.
+Esse índice também lista os arquivos mensais existentes. Só os picos com
+`"history": true` no `spots.json` entram, hoje os dois calibrados com observações
+(Quebra-Mar e Morro do Maluf): ~18 execuções × 2 picos × 31 dias ≈ **0,9 MB/mês**. Com os
+30 picos seriam ~13 MB/mês, e como o `restore` baixa todos os meses a cada execução, o
+Pages incharia rápido. Os outros 28 têm as telas e o `forecast.json` restaurados
+normalmente, só não acumulam histórico.
 
 Para registrar o que você viu na água, use o formulário **Issues → New issue → Surf log**
 (`.github/ISSUE_TEMPLATE/surf_log.yml`). Ele pede pico, data e hora, tamanho visto (m),
@@ -692,12 +734,68 @@ https://<usuario>.github.io/<repo>/<pico>/forecast_14d.bin       tela surf 14 di
 https://<usuario>.github.io/<repo>/<pico>/weather.bin            tela tempo, 792x272 1bpp (26 928 bytes)
 https://<usuario>.github.io/<repo>/<pico>/{forecast,forecast_14d,weather}.png|.bmp  imagens das telas
 https://<usuario>.github.io/<repo>/status.json                    saúde da coleta
+https://<usuario>.github.io/<repo>/spots_index.json               lista dos picos: [{slug, name, region}]
 https://<usuario>.github.io/<repo>/history/index.json             meses disponíveis + colunas
 https://<usuario>.github.io/<repo>/history/forecasts_AAAA-MM.jsonl histórico do mês
 ```
-`<pico>` é a chave no `spots.json`: `quebra-mar` ou `morro-do-maluf`. O GitHub Pages
+`<pico>` é a chave no `spots.json` (por exemplo `quebra-mar`, `maresias`, `itamambuca`), e
+o `spots_index.json` lista todas, com nome e região, para o portal do ESP32. O GitHub Pages
 serve com cache de ~10 min (`Cache-Control: max-age=600`), o que é irrelevante para um
 ESP32 que acorda de hora em hora.
+
+## Calibração offline contra Waves e Surfline (`scripts/calibrate_sp.py`)
+
+Roda na sua máquina (e, para os 2 picos calibrados, toda semana no Actions) e compara a nossa altura de arrebentação com
+a de outros sites, nos mesmos horários:
+
+```bash
+python scripts/calibrate_sp.py                        # todos os picos mapeados, próximos 5 dias
+python scripts/calibrate_sp.py --spots maresias,itamambuca --days 3
+python scripts/calibrate_sp.py --all-runs             # relatório sobre todas as execuções guardadas
+```
+
+- **Nossa previsão:** o mesmo lote do Open-Meteo e o mesmo motor do workflow (atenuação,
+  perda de período curto e o `height_factor` atual).
+- **Waves:** o JSON estruturado que vem embutido na página de cada pico
+  (`wf-chart__data`, de 3 em 3 h). O mapa pico → página fica em
+  `scripts/calibration_sources.json`.
+- **Surfline:** tentativa best-effort pela API KBYG. Hoje responde **403 com desafio do
+  Cloudflare** de qualquer rede testada (residencial e Actions). Em 2026-12-15 testei
+  também um Chromium headless de verdade, pelo Playwright do projeto, identificado como
+  tal: a página do pico volta "Um momento…" (403) e nenhuma chamada à API sai. Contornar
+  isso exigiria se passar por navegador (`curl_cffi` com `impersonate`, plugins stealth,
+  cookie `cf_clearance` emprestado), justamente o que o Cloudflare do Surfline existe
+  para barrar, e isso o projeto não faz. No primeiro bloqueio o script para de pedir,
+  registra o status e segue só com o Waves.
+- **Leitura manual do Surfline (`--surfline-csv`):** anote no seu navegador os valores
+  do Surfline para alguns horários (`spot,valid_local,surf_min,surf_max`, ex.
+  `morro-do-maluf,2026-12-16 09:00,0.5,0.8`). Eles entram no comparativo no lugar da API.
+- **Educado com os sites:** confere o `robots.txt`, faz uma requisição por vez, espera
+  `--delay` s (padrão 6, mínimo 3) + até 2 s aleatórios, usa User-Agent simples
+  (`surf-fetch-calibration/1.0`) e guarda as páginas por 3 h em `calibration/cache/`.
+- **Saída** em `calibration/` (no `.gitignore`):
+  - `comparison.csv`: lado a lado, por horário, nosso motor × Waves × Surfline;
+  - `pairs.csv`: acumula os pares de cada execução;
+  - `calibration_report.csv`: viés, MAE, razão mediana e dois `height_factor` sugeridos;
+  - `status.json`: o que cada fonte fez (`ok`, `bloqueado (HTTP 403…)`, `leitura manual`).
+- **O script nunca altera o `spots.json`.**
+
+**Workflow semanal** (`.github/workflows/weekly_calibration.yml`): toda segunda às 06h40
+(e sob demanda em *Actions → Weekly calibration → Run workflow*), roda o comparativo só
+para `quebra-mar` e `morro-do-maluf`. Instala apenas o `requests`, publica a tabela no
+resumo da execução e guarda os CSVs e o `status.json` como artifact por 90 dias. Não
+altera o `spots.json` nem publica nada no Pages, e um bloqueio do Surfline não falha a
+execução.
+
+**Absoluto × ancorado.** O Waves **não mede a mesma coisa** que o nosso motor. Nas duas
+sessões conferidas na água (Maluf, 14/12, `observations/log.csv`), o motor acertou
+(0,49 e 0,42 m contra 0,45 e 0,50 m vistos) e o Waves deu 1,0 e 0,9 m. Por isso a coluna
+**absoluto** (igualar ao Waves) dobraria tudo e pioraria a previsão. A coluna
+**ancorado** (padrão `--anchor morro-do-maluf`) usa o Waves só para a **diferença entre
+picos**: o fator de cada pico é o atual × a razão do pico ÷ a razão de Maluf. Maluf fica
+em 1,0, e Itamambuca (que o Waves vê com mais onda) ou Barra do Sahy (mais abrigada) se
+movem em relação a ela. Duas observações ainda são pouco: trate o ancorado como ponto de
+partida, até haver ~10–15 observações em condições variadas.
 
 ## Próxima etapa: ESP32 (CrowPanel 5.79", ESP32-S3)
 1. Acorda do deep sleep, conecta no Wi-Fi e sincroniza NTP.
@@ -735,9 +833,12 @@ surf/render.py       telas 1-bit PNG/BMP/BIN (Pillow): layout clássico e fallba
 surf/render_html.py  telas 792x272 em HTML/CSS/SVG via Playwright (Chromium headless), limiar 1-bit
 templates/           base.html + screens.css das 3 telas panorâmicas
 scripts/build_index.py  index.html de visualização para o Pages (com linha de status)
-scripts/pages.py     restore do site anterior + histórico JSONL + status.json
+scripts/pages.py     restore do site anterior (em paralelo) + histórico JSONL + status.json + spots_index.json
+scripts/calibrate_sp.py  calibração contra Waves/Surfline (local, ou semanal no Actions para os 2 picos calibrados)
+scripts/calibration_sources.json  pico -> página do Waves / spotId do Surfline
 fonts/               DejaVu Sans (Pillow), Inter e JetBrains Mono (HTML), com licenças
 .github/workflows/update_forecast.yml  coleta agendada + deploy no GitHub Pages
+.github/workflows/weekly_calibration.yml  comparativo semanal (artifact), sem deploy
 .github/ISSUE_TEMPLATE/surf_log.yml     formulário de observação na água (calibração)
 tests/               pytest (fixtures reais Open-Meteo de 3 e 14 dias, METAR, sintéticas Surfline, tábua DHN,
                      golden do render em tests/fixtures/render_golden.json)

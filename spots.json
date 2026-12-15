@@ -1,7 +1,8 @@
 {
-  "_doc": "surfline_spot_id: 24-char Surfline spotId (null = resolve via /search/site). facing: direction (deg) the beach looks at, towards the sea. min_surfable_m: below this effective break height the score is capped at 2.5. directional_attenuation: [[min_deg, max_deg, factor], ...] inclusive integer sectors of swell direction (coming from), first match wins, min>max wraps through north; attenuation_default applies to every other angle. Legacy swell_attenuation (single factor) still works when no sectors are given. ideal_tide: {min_m, max_m, preferred_trend: RISING|FALLING|ANY}. tide_datum_offset (m) converts Open-Meteo MSL to chart datum. Attenuation and datum offset are applied only to Open-Meteo data; Surfline break height passes through. tide_model: 'santos_harmonic' = harmonic prediction for Porto de Santos (Torre Grande constants, Z0 0.77 m, + inverse barometer anomaly); omit to use the provider curve (Open-Meteo + tide_datum_offset). tide_z0_m overrides Z0. metar: ICAO of a station whose fresh METAR (<= metar_max_age_min, default 90) replaces the wind of the current block.",
+  "_doc": "surfline_spot_id: 24-char Surfline spotId (null = resolve via /search/site). facing: direction (deg) the beach looks at, towards the sea. min_surfable_m: below this effective break height the score is capped at 2.5. directional_attenuation: [[min_deg, max_deg, factor], ...] inclusive integer sectors of swell direction (coming from), first match wins, min>max wraps through north; attenuation_default applies to every other angle. Legacy swell_attenuation (single factor) still works when no sectors are given. ideal_tide: {min_m, max_m, preferred_trend: RISING|FALLING|ANY}. tide_datum_offset (m) converts Open-Meteo MSL to chart datum. Attenuation and datum offset are applied only to Open-Meteo data; Surfline break height passes through. tide_model: 'santos_harmonic' = harmonic prediction for Porto de Santos (Torre Grande constants, Z0 0.77 m, + inverse barometer anomaly); omit to use the provider curve (Open-Meteo + tide_datum_offset). tide_z0_m overrides Z0. metar: ICAO of a station whose fresh METAR (<= metar_max_age_min, default 90) replaces the wind of the current block. region: group shown by the index/ESP32 (spots_index.json). height_factor (default 1.0): multiplies the engine's break height (Open-Meteo only, after attenuation) for per-spot calibration; scripts/calibrate_sp.py suggests values. _nota: why a value is an estimate. Spots added 2026-12-15: lat/lon = Waves spot position moved to ~150 m off the nearest OSM coastline point; facing = seaward normal of the OSM coastline (+-400 m), hand-set where marked in _nota; directional_attenuation = generic template around facing (+-30: 0.85, +-60: 0.6, +-90: 0.35, rest 0.2); tide: Santos harmonic in Baixada/Guarujá and Litoral Sul, Open-Meteo curve + 0.7 m (estimate) further north; METAR SBST only within ~15 km of the station. history: true = this spot gets a line per run in the Pages history (history/forecasts_YYYY-MM.jsonl); only the field-calibrated spots, to keep the site small.",
   "quebra-mar": {
     "name": "Quebra-Mar",
+    "region": "Baixada e Guarujá",
     "surfline_spot_id": "5842041f4e65fad6a7708efa",
     "lat": -23.972,
     "lon": -46.351,
@@ -10,21 +11,9 @@
     "tide_datum_offset": 0.8,
     "min_surfable_m": 0.4,
     "directional_attenuation": [
-      [
-        170,
-        225,
-        0.85
-      ],
-      [
-        130,
-        169,
-        0.6
-      ],
-      [
-        70,
-        129,
-        0.35
-      ]
+      [170, 225, 0.85],
+      [130, 169, 0.6],
+      [70, 129, 0.35]
     ],
     "attenuation_default": 0.25,
     "ideal_tide": {
@@ -34,10 +23,13 @@
     },
     "tide_model": "santos_harmonic",
     "metar": "SBST",
-    "metar_max_age_min": 90
+    "metar_max_age_min": 90,
+    "height_factor": 1.0,
+    "history": true
   },
   "morro-do-maluf": {
     "name": "Morro do Maluf",
+    "region": "Baixada e Guarujá",
     "surfline_spot_id": "5842041f4e65fad6a7708e8c",
     "lat": -23.997,
     "lon": -46.256,
@@ -46,21 +38,9 @@
     "tide_datum_offset": 0.8,
     "min_surfable_m": 0.45,
     "directional_attenuation": [
-      [
-        135,
-        195,
-        0.85
-      ],
-      [
-        196,
-        230,
-        0.65
-      ],
-      [
-        80,
-        134,
-        0.5
-      ]
+      [135, 195, 0.85],
+      [196, 230, 0.65],
+      [80, 134, 0.5]
     ],
     "attenuation_default": 0.3,
     "ideal_tide": {
@@ -70,6 +50,709 @@
     },
     "tide_model": "santos_harmonic",
     "metar": "SBST",
+    "metar_max_age_min": 90,
+    "height_factor": 1.0,
+    "history": true
+  },
+  "sao-vicente-itarare": {
+    "name": "Itararé",
+    "region": "Baixada e Guarujá",
+    "lat": -23.9731,
+    "lon": -46.3621,
+    "tz": "America/Sao_Paulo",
+    "facing": 162,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [132, 192, 0.85],
+      [102, 131, 0.6],
+      [193, 222, 0.6],
+      [72, 101, 0.35],
+      [223, 252, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8,
+    "metar": "SBST",
     "metar_max_age_min": 90
+  },
+  "guaruja-tombo": {
+    "name": "Tombo",
+    "region": "Baixada e Guarujá",
+    "lat": -24.0155,
+    "lon": -46.2721,
+    "tz": "America/Sao_Paulo",
+    "facing": 142,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [112, 172, 0.85],
+      [82, 111, 0.6],
+      [173, 202, 0.6],
+      [52, 81, 0.35],
+      [203, 232, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8,
+    "metar": "SBST",
+    "metar_max_age_min": 90
+  },
+  "guaruja-asturias": {
+    "name": "Astúrias",
+    "region": "Baixada e Guarujá",
+    "lat": -24.0108,
+    "lon": -46.2654,
+    "tz": "America/Sao_Paulo",
+    "facing": 150,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [120, 180, 0.85],
+      [90, 119, 0.6],
+      [181, 210, 0.6],
+      [60, 89, 0.35],
+      [211, 240, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8,
+    "metar": "SBST",
+    "metar_max_age_min": 90,
+    "_nota": "facing estimado: o litoral do OSM em volta do ponto é de costão (32-123°); interpolado entre Tombo (142) e Pitangueiras (153)"
+  },
+  "guaruja-pitangueiras": {
+    "name": "Pitangueiras",
+    "region": "Baixada e Guarujá",
+    "lat": -24.0026,
+    "lon": -46.2553,
+    "tz": "America/Sao_Paulo",
+    "facing": 153,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [123, 183, 0.85],
+      [93, 122, 0.6],
+      [184, 213, 0.6],
+      [63, 92, 0.35],
+      [214, 243, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8,
+    "metar": "SBST",
+    "metar_max_age_min": 90
+  },
+  "guaruja-enseada": {
+    "name": "Enseada",
+    "region": "Baixada e Guarujá",
+    "lat": -23.9892,
+    "lon": -46.2287,
+    "tz": "America/Sao_Paulo",
+    "facing": 169,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [139, 199, 0.85],
+      [109, 138, 0.6],
+      [200, 229, 0.6],
+      [79, 108, 0.35],
+      [230, 259, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8,
+    "metar": "SBST",
+    "metar_max_age_min": 90
+  },
+  "guaruja-pernambuco": {
+    "name": "Pernambuco",
+    "region": "Baixada e Guarujá",
+    "lat": -23.9655,
+    "lon": -46.1836,
+    "tz": "America/Sao_Paulo",
+    "facing": 108,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [78, 138, 0.85],
+      [48, 77, 0.6],
+      [139, 168, 0.6],
+      [18, 47, 0.35],
+      [169, 198, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8,
+    "metar": "SBST",
+    "metar_max_age_min": 90
+  },
+  "peruibe-guarau": {
+    "name": "Guaraú",
+    "region": "Litoral Sul",
+    "lat": -24.3713,
+    "lon": -47.011,
+    "tz": "America/Sao_Paulo",
+    "facing": 125,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [95, 155, 0.85],
+      [65, 94, 0.6],
+      [156, 185, 0.6],
+      [35, 64, 0.35],
+      [186, 215, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8
+  },
+  "itanhaem-praia-dos-sonhos": {
+    "name": "Praia dos Sonhos",
+    "region": "Litoral Sul",
+    "lat": -24.1953,
+    "lon": -46.7971,
+    "tz": "America/Sao_Paulo",
+    "facing": 155,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [125, 185, 0.85],
+      [95, 124, 0.6],
+      [186, 215, 0.6],
+      [65, 94, 0.35],
+      [216, 245, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8
+  },
+  "itanhaem-cibratel": {
+    "name": "Cibratel",
+    "region": "Litoral Sul",
+    "lat": -24.2038,
+    "lon": -46.8118,
+    "tz": "America/Sao_Paulo",
+    "facing": 178,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [148, 208, 0.85],
+      [118, 147, 0.6],
+      [209, 238, 0.6],
+      [88, 117, 0.35],
+      [239, 268, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8
+  },
+  "mongagua": {
+    "name": "Mongaguá",
+    "region": "Litoral Sul",
+    "lat": -24.1015,
+    "lon": -46.6265,
+    "tz": "America/Sao_Paulo",
+    "facing": 152,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [122, 182, 0.85],
+      [92, 121, 0.6],
+      [183, 212, 0.6],
+      [62, 91, 0.35],
+      [213, 242, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8
+  },
+  "praia-grande-canto-do-forte": {
+    "name": "Canto do Forte",
+    "region": "Litoral Sul",
+    "lat": -24.0175,
+    "lon": -46.4056,
+    "tz": "America/Sao_Paulo",
+    "facing": 197,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [167, 227, 0.85],
+      [137, 166, 0.6],
+      [228, 257, 0.6],
+      [107, 136, 0.35],
+      [258, 287, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "tide_datum_offset": 0.8,
+    "metar": "SBST",
+    "metar_max_age_min": 90
+  },
+  "bertioga-riviera": {
+    "name": "Riviera de São Lourenço",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.8056,
+    "lon": -46.0218,
+    "tz": "America/Sao_Paulo",
+    "facing": 155,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [125, 185, 0.85],
+      [95, 124, 0.6],
+      [186, 215, 0.6],
+      [65, 94, 0.35],
+      [216, 245, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "boraceia": {
+    "name": "Boraceia",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.7611,
+    "lon": -45.8631,
+    "tz": "America/Sao_Paulo",
+    "facing": 174,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [144, 204, 0.85],
+      [114, 143, 0.6],
+      [205, 234, 0.6],
+      [84, 113, 0.35],
+      [235, 264, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "juquehy": {
+    "name": "Juquehy",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.7689,
+    "lon": -45.7517,
+    "tz": "America/Sao_Paulo",
+    "facing": 164,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [134, 194, 0.85],
+      [104, 133, 0.6],
+      [195, 224, 0.6],
+      [74, 103, 0.35],
+      [225, 254, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "barra-do-sahy": {
+    "name": "Barra do Sahy",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.7742,
+    "lon": -45.7002,
+    "tz": "America/Sao_Paulo",
+    "facing": 183,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [153, 213, 0.85],
+      [123, 152, 0.6],
+      [214, 243, 0.6],
+      [93, 122, 0.35],
+      [244, 273, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "baleia": {
+    "name": "Baleia",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.776,
+    "lon": -45.6753,
+    "tz": "America/Sao_Paulo",
+    "facing": 185,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [155, 215, 0.85],
+      [125, 154, 0.6],
+      [216, 245, 0.6],
+      [95, 124, 0.35],
+      [246, 275, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "camburi": {
+    "name": "Camburi",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.7814,
+    "lon": -45.6482,
+    "tz": "America/Sao_Paulo",
+    "facing": 185,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [155, 215, 0.85],
+      [125, 154, 0.6],
+      [216, 245, 0.6],
+      [95, 124, 0.35],
+      [246, 275, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7,
+    "_nota": "facing estimado: OSM instável no canto (176-211°)"
+  },
+  "boicucanga": {
+    "name": "Boiçucanga",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.7878,
+    "lon": -45.6265,
+    "tz": "America/Sao_Paulo",
+    "facing": 190,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [160, 220, 0.85],
+      [130, 159, 0.6],
+      [221, 250, 0.6],
+      [100, 129, 0.35],
+      [251, 280, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7,
+    "_nota": "facing e posição estimados: o pico não existe no Waves, a posição veio do OSM (foz do rio) e o litoral ali dá 226-252°; a baía abre para o sul"
+  },
+  "maresias": {
+    "name": "Maresias",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.7932,
+    "lon": -45.5715,
+    "tz": "America/Sao_Paulo",
+    "facing": 179,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [149, 209, 0.85],
+      [119, 148, 0.6],
+      [210, 239, 0.6],
+      [89, 118, 0.35],
+      [240, 269, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "pauba": {
+    "name": "Paúba",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.8027,
+    "lon": -45.5555,
+    "tz": "America/Sao_Paulo",
+    "facing": 200,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [170, 230, 0.85],
+      [140, 169, 0.6],
+      [231, 260, 0.6],
+      [110, 139, 0.35],
+      [261, 290, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7,
+    "_nota": "facing estimado: OSM dá 233-262° (canto da praia); conferir no mapa"
+  },
+  "guaeca": {
+    "name": "Guaecá",
+    "region": "Bertioga e São Sebastião",
+    "lat": -23.8217,
+    "lon": -45.4629,
+    "tz": "America/Sao_Paulo",
+    "facing": 204,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [174, 234, 0.85],
+      [144, 173, 0.6],
+      [235, 264, 0.6],
+      [114, 143, 0.35],
+      [265, 294, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "ubatuba-maranduba": {
+    "name": "Maranduba",
+    "region": "Ubatuba",
+    "lat": -23.5473,
+    "lon": -45.2292,
+    "tz": "America/Sao_Paulo",
+    "facing": 92,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [62, 122, 0.85],
+      [32, 61, 0.6],
+      [123, 152, 0.6],
+      [2, 31, 0.35],
+      [153, 182, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "ubatuba-sape": {
+    "name": "Sapê",
+    "region": "Ubatuba",
+    "lat": -23.5347,
+    "lon": -45.2243,
+    "tz": "America/Sao_Paulo",
+    "facing": 127,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [97, 157, 0.85],
+      [67, 96, 0.6],
+      [158, 187, 0.6],
+      [37, 66, 0.35],
+      [188, 217, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "ubatuba-toninhas": {
+    "name": "Toninhas",
+    "region": "Ubatuba",
+    "lat": -23.4847,
+    "lon": -45.0717,
+    "tz": "America/Sao_Paulo",
+    "facing": 109,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [79, 139, 0.85],
+      [49, 78, 0.6],
+      [140, 169, 0.6],
+      [19, 48, 0.35],
+      [170, 199, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "ubatuba-praia-grande": {
+    "name": "Praia Grande (Ubatuba)",
+    "region": "Ubatuba",
+    "lat": -23.4694,
+    "lon": -45.0581,
+    "tz": "America/Sao_Paulo",
+    "facing": 154,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [124, 184, 0.85],
+      [94, 123, 0.6],
+      [185, 214, 0.6],
+      [64, 93, 0.35],
+      [215, 244, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "itamambuca": {
+    "name": "Itamambuca",
+    "region": "Ubatuba",
+    "lat": -23.406,
+    "lon": -45.0063,
+    "tz": "America/Sao_Paulo",
+    "facing": 128,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [98, 158, 0.85],
+      [68, 97, 0.6],
+      [159, 188, 0.6],
+      [38, 67, 0.35],
+      [189, 218, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "ubatuba-vermelha-do-norte": {
+    "name": "Vermelha do Norte",
+    "region": "Ubatuba",
+    "lat": -23.4184,
+    "lon": -45.0356,
+    "tz": "America/Sao_Paulo",
+    "facing": 132,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [102, 162, 0.85],
+      [72, 101, 0.6],
+      [163, 192, 0.6],
+      [42, 71, 0.35],
+      [193, 222, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
+  },
+  "ubatuba-felix": {
+    "name": "Félix",
+    "region": "Ubatuba",
+    "lat": -23.3885,
+    "lon": -44.9677,
+    "tz": "America/Sao_Paulo",
+    "facing": 145,
+    "min_surfable_m": 0.4,
+    "height_factor": 1.0,
+    "directional_attenuation": [
+      [115, 175, 0.85],
+      [85, 114, 0.6],
+      [176, 205, 0.6],
+      [55, 84, 0.35],
+      [206, 235, 0.35]
+    ],
+    "attenuation_default": 0.2,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_datum_offset": 0.7
   }
 }

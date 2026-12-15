@@ -1,0 +1,108 @@
+"""Open-Meteo multi-location batching (fetch_many) and the --all prefetch."""
+import json
+
+import surf_fetch
+from surf import openmeteo as OM
+from surf.http import ProviderError
+from tests.helpers import load
+from tests.test_openmeteo import Resp
+
+
+class BatchSession:
+    """Answers like Open-Meteo with comma-separated coordinates: a list of payloads,
+    one per location. gfswave016 has no data in this area (400 for the whole batch)."""
+
+    def __init__(self, fail_batches=()):
+        self.calls, self.fail_batches = [], set(fail_batches)
+
+    def get(self, url, params=None, timeout=None):
+        n = len(params["latitude"].split(","))
+        self.calls.append((url, params.get("models"), n, params["latitude"]))
+        if params["latitude"] in self.fail_batches:
+            return Resp(500, {"error": True})
+        if url == OM.WEATHER_URL:
+            body = load("om_weather")
+        elif params["models"] == "ncep_gfswave016":
+            return Resp(400, {"error": True, "reason": "No data is available for this location"})
+        else:
+            body = load("om_marine_eu" if params["models"] == "best_match" else "om_marine_us")
+        return Resp(200, body if n == 1 else [json.loads(json.dumps(body)) for _ in range(n)])
+
+
+def pts(n):
+    return [{"key": f"s{i}", "lat": -23.9 - i / 100, "lon": -46.3, "tz": "America/Sao_Paulo",
+             "datum_offset": 0.8} for i in range(n)]
+
+
+def test_batches_of_batch_size_one_result_per_spot():
+    sess = BatchSession()
+    out = OM.fetch_many(pts(17), batch_size=15, sess=sess)
+    assert list(out) == [f"s{i}" for i in range(17)]
+    assert all(isinstance(r, dict) and r["hours"] for r in out.values())
+    assert out["s0"]["models_used"] == ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"]
+    sizes = [n for url, m, n, _ in sess.calls if url == OM.WEATHER_URL]
+    assert sizes == [15, 2]
+    # per batch: best_match, gfswave016 (400) -> gfswave025, weather = 4 requests
+    assert len(sess.calls) == 8
+
+
+def test_failed_batch_only_marks_its_spots():
+    p = pts(4)
+    bad = ",".join(f"{x['lat']:.5f}" for x in p[2:])
+    out = OM.fetch_many(p, batch_size=2, sess=BatchSession(fail_batches={bad}))
+    assert isinstance(out["s0"], dict) and isinstance(out["s1"], dict)
+    assert isinstance(out["s2"], ProviderError) and isinstance(out["s3"], ProviderError)
+
+
+def test_single_fetch_is_a_batch_of_one():
+    r = OM.fetch(-23.97, -46.35, sess=BatchSession())
+    assert r["source"] == "open-meteo" and r["hours"]
+
+
+def test_all_prefetches_once_and_uses_batched_results(tmp_path, monkeypatch):
+    from surf import metar
+    spots = json.loads((surf_fetch.ROOT / "spots.json").read_text())
+    small = tmp_path / "spots.json"
+    small.write_text(json.dumps({k: spots[k] for k in ("quebra-mar", "maresias", "itamambuca")}))
+    seen = []
+
+    def fake_many(points, **kw):
+        seen.append([p["key"] for p in points])
+        from tests.helpers import om_result
+        return {p["key"]: om_result() for p in points}
+    monkeypatch.setattr(OM, "fetch_many", fake_many)
+    monkeypatch.setattr(OM, "fetch", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no single fetch")))
+    monkeypatch.setattr(metar, "live_wind", lambda *a, **k: None)
+    monkeypatch.setattr(surf_fetch, "ROOT", tmp_path)
+    assert surf_fetch.main(["--all", "--provider", "openmeteo", "--spots-file", str(small)]) == 0
+    assert seen == [["quebra-mar", "maresias", "itamambuca"]]
+    assert json.loads((tmp_path / "output" / "maresias" / "forecast.json").read_text())["spot"] == "Maresias"
+
+
+def test_batch_error_retries_spot_alone(tmp_path, monkeypatch):
+    from surf import metar
+    from tests.helpers import om_result
+    spots = json.loads((surf_fetch.ROOT / "spots.json").read_text())
+    small = tmp_path / "spots.json"
+    small.write_text(json.dumps({"maresias": spots["maresias"]}))
+    single = []
+    monkeypatch.setattr(OM, "fetch_many", lambda points, **kw: {p["key"]: ProviderError("boom") for p in points})
+    monkeypatch.setattr(OM, "fetch", lambda *a, **k: single.append(a) or om_result())
+    monkeypatch.setattr(metar, "live_wind", lambda *a, **k: None)
+    monkeypatch.setattr(surf_fetch, "ROOT", tmp_path)
+    assert surf_fetch.main(["--all", "--provider", "openmeteo", "--spots-file", str(small)]) == 0
+    assert len(single) == 1
+
+
+def test_metar_requested_once_per_station(tmp_path, monkeypatch):
+    from surf import metar
+    from tests.helpers import om_result
+    spots = json.loads((surf_fetch.ROOT / "spots.json").read_text())
+    small = tmp_path / "spots.json"
+    small.write_text(json.dumps({k: spots[k] for k in ("quebra-mar", "morro-do-maluf", "guaruja-tombo")}))
+    calls = []
+    monkeypatch.setattr(OM, "fetch_many", lambda points, **kw: {p["key"]: om_result() for p in points})
+    monkeypatch.setattr(metar, "live_wind", lambda *a, **k: calls.append(a) or None)
+    monkeypatch.setattr(surf_fetch, "ROOT", tmp_path)
+    assert surf_fetch.main(["--all", "--provider", "openmeteo", "--spots-file", str(small)]) == 0
+    assert len(calls) == 1
