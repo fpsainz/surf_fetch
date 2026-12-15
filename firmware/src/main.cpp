@@ -91,7 +91,7 @@ constexpr uint32_t UPDATE_HOURS =
 
 constexpr uint32_t FALLBACK_SLEEP_S = 60 * 60;  // sem relógio válido: tenta de novo em 1 h
 constexpr uint32_t FULL_REFRESH_INTERVAL_S = 60 * 60;  // limpeza completa periódica (anti-ghosting)
-constexpr uint32_t WIFI_RETRY_BACKOFF_S = 15 * 60;     // espera antes de tentar Wi-Fi de novo se falhar
+constexpr uint32_t SYNC_RETRY_BACKOFF_S = 15 * 60;     // espera antes de tentar a rede de novo se o sync falhar
 constexpr uint32_t MIN_GAP_AFTER_TIMER_S = 15 * 60;    // o RTC pode acordar alguns min cedo
 constexpr uint32_t MIN_GAP_AFTER_BUTTON_S = 60;
 constexpr uint32_t INTERACTIVE_IDLE_MS = 15000;  // janela para novos cliques após um botão
@@ -114,6 +114,7 @@ constexpr uint32_t NTP_TIMEOUT_MS = 5000;
 constexpr uint16_t HTTP_TIMEOUT_MS = 10000;
 constexpr uint32_t HARD_AWAKE_LIMIT_MS = 45000;  // sem interação: deep sleep na marra
 constexpr uint32_t TASK_WDT_TIMEOUT_MS = 60000;  // última linha: reset se nem o guarda rodar
+constexpr uint8_t GUARD_TRIPS_MAX = 3;  // sonos forçados seguidos antes de desistir do relógio
 
 // ---------------------------------------------------------------- hardware
 
@@ -179,7 +180,8 @@ RTC_DATA_ATTR static ClockStamp rtcLastClock = {false, 0, 0, 0, 0, 0, SYNC_NONE,
 RTC_DATA_ATTR static time_t rtcLastFullTs = 0;      // timestamp do último full refresh
 RTC_DATA_ATTR static int32_t rtcFullFrameId = -1;   // frameId fisicamente no painel
 RTC_DATA_ATTR static uint32_t rtcFullCrc = 0;       // CRC32 do .bin fisicamente no painel
-RTC_DATA_ATTR static time_t rtcLastWifiFailTs = 0;  // backoff de Wi-Fi se o roteador cair
+RTC_DATA_ATTR static time_t rtcLastSyncFailTs = 0;  // backoff: Wi-Fi, TLS ou HTTP falhou
+RTC_DATA_ATTR static uint8_t rtcGuardTrips = 0;     // sonos forçados pelo guarda seguidos
 
 #define LOG(...) Serial.printf(__VA_ARGS__)
 
@@ -237,7 +239,11 @@ static uint32_t secondsToNextSlot(uint32_t minGap) {
   return (uint32_t)(nextSlot(now, minGap) - now);
 }
 
+// Também arma/desarma o backoff: qualquer falha (Wi-Fi, TLS, HTTP) espera
+// SYNC_RETRY_BACKOFF_S antes de o relógio tentar a rede de novo.
 static void recordSyncResult(bool ok) {
+  if (ok) rtcLastSyncFailTs = 0;
+  else if (timeValid()) rtcLastSyncFailTs = time(nullptr);
   prefs.putUChar("sync_st", ok ? SYNC_OK : SYNC_FAILED);
   if (timeValid()) prefs.putUInt("sync_ts", (uint32_t)time(nullptr));
 }
@@ -344,12 +350,17 @@ static esp_sleep_wakeup_cause_t wakeCause() {
 
 // Guarda independente (outra tarefa, outro núcleo, prioridade maior que a do loop):
 // se o loop não renovar o prazo, dorme direto, mesmo no meio de um GET ou refresh.
+// Na tela do relógio acorda na virada do próximo minuto (o relógio continua andando);
+// depois de GUARD_TRIPS_MAX sonos forçados seguidos, dorme até o próximo horário de
+// publicação, para um painel ou rádio travado não manter o chip 45 s acordado por minuto.
 static void guardTask(void *) {
   for (;;) {
     if ((int32_t)(millis() - awakeDeadline) >= 0) {
-      esp_rom_printf("Guarda: %lu ms sem interacao, deep sleep forcado\n",
-                     (unsigned long)HARD_AWAKE_LIMIT_MS);
-      enterDeepSleep(secondsToNextSlot(MIN_GAP_AFTER_TIMER_S));
+      if (rtcGuardTrips < 255) rtcGuardTrips++;
+      bool clock = isClockScreen() && timeValid() && rtcGuardTrips < GUARD_TRIPS_MAX;
+      esp_rom_printf("Guarda: %lu ms sem interacao, deep sleep forcado (%u seguido(s))\n",
+                     (unsigned long)HARD_AWAKE_LIMIT_MS, (unsigned)rtcGuardTrips);
+      enterDeepSleep(clock ? secondsToNextMinute() : secondsToNextSlot(MIN_GAP_AFTER_TIMER_S));
     }
     vTaskDelay(pdMS_TO_TICKS(250));
   }
@@ -426,12 +437,10 @@ static bool ensureWifi(bool retry = false) {
   }
   if (!wifiOk) {
     LOG("Wi-Fi: falhou (%lu ms)\n", millis() - t0);
-    if (timeValid()) rtcLastWifiFailTs = time(nullptr);
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     return false;
   }
-  rtcLastWifiFailTs = 0;
   rtcChannel = WiFi.channel();
   memcpy(rtcBssid, WiFi.BSSID(), 6);
   LOG("Wi-Fi: ok em %lu ms, RSSI %d dBm\n", millis() - t0, WiFi.RSSI());
@@ -691,12 +700,17 @@ static void drawClockPartial(const ClockStamp &nextClk) {
     drawClockOverlay(rtcLastClock);
     display.nextPageToPrevious();  // sincroniza RAM 0x26 com o que está fisicamente no vidro
     drawClockOverlay(nextClk);     // altera somente x=576..792, y=0..48
+    // Durante o refresh o vidro fica num estado intermediário: se o guarda forçar o sono
+    // agora, o próximo ciclo vê valid=false e faz um full refresh em vez de um parcial
+    // diferencial sobre uma imagem que não é a real.
+    rtcLastClock.valid = false;
     display.display(true);         // refresh diferencial parcial (~450 ms)
   } else {
     drawClockOverlay(nextClk);
+    rtcLastClock.valid = false;    // idem
     display.displayWindow(CLOCK_X, CLOCK_Y, CLOCK_W, CLOCK_H);
   }
-  rtcLastClock = nextClk;
+  rtcLastClock = nextClk;          // concluído: volta a ser válido (nextClk.valid)
   LOG("Display: partial refresh relogio (%02u:%02u) em %lu ms\n", (unsigned)nextClk.hour,
       (unsigned)nextClk.min, millis() - t0);
 }
@@ -836,9 +850,9 @@ static void showCurrent(ShowMode mode, bool force) {
   bool fresh = have && timeValid() && (time_t)checked >= lastSlot(now);
 
   bool wantNetwork = (mode == REVALIDATE) || !fresh;
-  if (wantNetwork && mode == CLOCK_TICK && have && timeValid() && rtcLastWifiFailTs > 0 &&
-      now >= rtcLastWifiFailTs && (now - rtcLastWifiFailTs) < (time_t)WIFI_RETRY_BACKOFF_S) {
-    wantNetwork = false;  // backoff de Wi-Fi ativo: mantém o relógio rodando pelo RTC
+  if (wantNetwork && mode == CLOCK_TICK && have && timeValid() && rtcLastSyncFailTs > 0 &&
+      now >= rtcLastSyncFailTs && (now - rtcLastSyncFailTs) < (time_t)SYNC_RETRY_BACKOFF_S) {
+    wantNetwork = false;  // backoff ativo (Wi-Fi ou servidor): mantém o relógio rodando pelo RTC
   }
 
   bool fetchedNew = false;
@@ -1020,6 +1034,7 @@ static int buttonFromWakeMask(uint64_t mask) {
       (isClockScreen() && timeValid())
           ? secondsToNextMinute()
           : secondsToNextSlot(afterTimer ? MIN_GAP_AFTER_TIMER_S : MIN_GAP_AFTER_BUTTON_S);
+  rtcGuardTrips = 0;  // ciclo terminou normalmente
   LOG("Dormindo %lu s%s\n", (unsigned long)sleepS, timeValid() ? "" : " (relogio invalido)");
   Serial.flush();
   enterDeepSleep(sleepS);

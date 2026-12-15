@@ -17,7 +17,10 @@ def test_workflow_shape():
     on = w.get("on", w.get(True))  # PyYAML reads `on:` as True
     assert [c["cron"] for c in on["schedule"]] == ["15 9-23,0 * * *", "15 3,6 * * *"]
     assert "workflow_dispatch" in on and on["push"]["branches"] == ["main"]
-    assert w["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
+    # least privilege: publishing rights only in the deploy job
+    assert w["permissions"] == {"contents": "read"}
+    assert w["jobs"]["build"]["permissions"] == {"contents": "read", "pages": "read"}
+    assert w["jobs"]["deploy"]["permissions"] == {"pages": "write", "id-token": "write"}
     assert w["concurrency"] == {"group": "pages", "cancel-in-progress": False}
     steps = w["jobs"]["build"]["steps"]
     uses = [s.get("uses") for s in steps if s.get("uses")]

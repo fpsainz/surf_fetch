@@ -21,6 +21,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -38,6 +39,7 @@ SPOT_FILES = ("forecast.json", "forecast.png", "forecast.bmp", "forecast.bin",
               "weather.png", "weather.bmp", "weather.bin")
 HISTORY_DIR = "history"
 HISTORY_INDEX = f"{HISTORY_DIR}/index.json"
+HISTORY_NAME = re.compile(r"^forecasts_\d{4}-\d{2}\.jsonl$")  # the only names we ever write
 RESTORE_WORKERS = 8  # spot files are independent: ~30 spots x 10 files in parallel
 SPOTS_INDEX = "spots_index.json"
 STALE_MIN = 180      # data older than this is flagged (hourly schedule -> 3 missed runs)
@@ -82,7 +84,12 @@ def _warn(msg: str):
     print(f"::warning::{msg}" if os.environ.get("GITHUB_ACTIONS") else f"WARNING: {msg}", file=sys.stderr)
 
 
-def restore(base_url: str, outdir: Path, spots_file: Path, fetch=download) -> dict:
+def restore(base_url: str, outdir: Path, spots_file: Path, fetch=download,
+            allow_empty_history: bool = False) -> dict:
+    """A missing history index (404) only means "first run" when the site has no
+    status.json either: a site that was already published but answers 404 for the index
+    (transient Pages/CDN error, wrong base URL) aborts, so an empty history never replaces
+    the real one. allow_empty_history=True overrides that, for a deliberate fresh start."""
     got = {"spot_files": 0, "history_files": 0}
 
     def one(rel: str) -> bool:
@@ -95,18 +102,30 @@ def restore(base_url: str, outdir: Path, spots_file: Path, fetch=download) -> di
     with concurrent.futures.ThreadPoolExecutor(RESTORE_WORKERS) as pool:
         got["spot_files"] = sum(pool.map(one, rels))
     try:
-        fetch(base_url, "status.json", outdir / "status.json")
+        site_published = bool(fetch(base_url, "status.json", outdir / "status.json"))
     except Exception as e:  # noqa: BLE001
         _warn(f"restore status.json failed: {e}")
+        site_published = True  # unknown: assume there is a history to protect
 
     try:
-        if not fetch(base_url, HISTORY_INDEX, outdir / HISTORY_INDEX):
-            return got  # first run: no history yet
+        has_index = fetch(base_url, HISTORY_INDEX, outdir / HISTORY_INDEX)
     except Exception as e:  # noqa: BLE001
         raise RestoreError(f"history index unreachable ({e}); refusing to publish a truncated history") from e
-    index = json.loads((outdir / HISTORY_INDEX).read_text())
+    if not has_index:
+        if site_published and not allow_empty_history:
+            raise RestoreError("history index missing (404) on a site that was already published; "
+                               "refusing to replace the history with an empty one "
+                               "(use --allow-empty-history to start over on purpose)")
+        return got  # first run: no history yet
+    try:
+        index = json.loads((outdir / HISTORY_INDEX).read_text())
+    except ValueError as e:
+        raise RestoreError(f"history index is not valid JSON ({e}); refusing to publish a truncated history") from e
     kept = []
     for name in index.get("files", []):
+        if not isinstance(name, str) or not HISTORY_NAME.match(name):
+            _warn(f"history index lists an invalid file name {name!r}; dropping it")
+            continue
         try:
             if fetch(base_url, f"{HISTORY_DIR}/{name}", outdir / HISTORY_DIR / name):
                 kept.append(name)
@@ -187,11 +206,15 @@ def write_status(outdir: Path, keys: list[str], run_start: int, now: datetime) -
         s = {"ok_this_run": fresh, "consecutive_failures": fails,
              "last_ok_ts": now_ts if fresh else p.get("last_ok_ts")}
         if fc:
-            s.update(updated=fc.get("updated"), age_min=round((now_ts - fc["updated_ts"]) / 60),
+            upd = fc.get("updated_ts")
+            age = round((now_ts - upd) / 60) if isinstance(upd, (int, float)) else None
+            s.update(updated=fc.get("updated"), age_min=age,
                      source=fc.get("source"), confidence=fc.get("confidence"),
                      wind_source=fc.get("wind_source"))
-            if s["age_min"] > STALE_MIN:
-                warnings.append(f"{key}: dados com {s['age_min'] // 60} h")
+            if age is None:
+                warnings.append(f"{key}: forecast.json sem updated_ts")
+            elif age > STALE_MIN:
+                warnings.append(f"{key}: dados com {age // 60} h")
         else:
             warnings.append(f"{key}: sem dados publicados")
         if not fresh:
@@ -249,6 +272,9 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["restore", "finalize"])
     p.add_argument("--base-url", help="published Pages URL (restore)")
+    p.add_argument("--allow-empty-history", action="store_true",
+                   help="restore: accept a missing history index on an already published site "
+                        "(starts the history over; only for a deliberate reset)")
     p.add_argument("--run-start", type=int, help="unix time just before surf_fetch ran (finalize)")
     p.add_argument("--out", type=Path, default=ROOT / "output")
     p.add_argument("--spots-file", type=Path, default=ROOT / "spots.json")
@@ -257,7 +283,7 @@ def main(argv=None) -> int:
         if not a.base_url:
             p.error("restore needs --base-url")
         try:
-            got = restore(a.base_url, a.out, a.spots_file)
+            got = restore(a.base_url, a.out, a.spots_file, allow_empty_history=a.allow_empty_history)
         except RestoreError as e:
             print(f"::error::{e}", file=sys.stderr)
             return 1

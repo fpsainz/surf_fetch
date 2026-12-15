@@ -135,3 +135,62 @@ def test_history_only_for_flagged_spots(tmp_path):
     pages.finalize(tmp_path, SPOTS, run_start=0, now=now)
     lines = (tmp_path / "history" / "forecasts_2026-12.jsonl").read_text().splitlines()
     assert [json.loads(x)["spot"] for x in lines] == ["quebra-mar"]  # maresias: no history flag
+
+
+# ------------------------------------------------ A3: transient 404 of the history index
+def test_restore_aborts_when_index_404_on_published_site(tmp_path):
+    site = FakeSite({"status.json": b"{}"})  # site exists, history index answers 404
+    with pytest.raises(pages.RestoreError, match="already published"):
+        pages.restore("https://x", tmp_path, SPOTS, fetch=site)
+    assert not (tmp_path / "history").exists()
+
+
+def test_restore_aborts_when_status_unknown_and_index_404(tmp_path):
+    site = FakeSite({}, broken={"status.json"})  # can't tell whether the site exists
+    with pytest.raises(pages.RestoreError):
+        pages.restore("https://x", tmp_path, SPOTS, fetch=site)
+
+
+def test_restore_allow_empty_history_overrides(tmp_path):
+    site = FakeSite({"status.json": b"{}"})
+    got = pages.restore("https://x", tmp_path, SPOTS, fetch=site, allow_empty_history=True)
+    assert got["history_files"] == 0
+
+
+def test_restore_cli_exit_code_on_missing_index(tmp_path, monkeypatch):
+    orig, site = pages.restore, FakeSite({"status.json": b"{}"})
+    monkeypatch.setattr(pages, "restore", lambda *a, **k: orig(*a, fetch=site, **k))
+    assert pages.main(["restore", "--base-url", "https://x", "--out", str(tmp_path)]) == 1
+    assert pages.main(["restore", "--base-url", "https://x", "--out", str(tmp_path),
+                       "--allow-empty-history"]) == 0
+
+
+def test_restore_aborts_on_corrupt_index(tmp_path):
+    site = FakeSite({"status.json": b"{}", "history/index.json": b"<html>oops"})
+    with pytest.raises(pages.RestoreError, match="not valid JSON"):
+        pages.restore("https://x", tmp_path, SPOTS, fetch=site)
+
+
+# ------------------------------------------------ B4: history file names are validated
+@pytest.mark.parametrize("bad", ["../../etc/passwd", "forecasts_2026-12.jsonl/../../x",
+                                 "/abs/forecasts_2026-12.jsonl", "forecasts_26-1.jsonl",
+                                 "forecasts_2026-12.jsonl.sh", 42, None])
+def test_restore_drops_invalid_history_names(tmp_path, bad):
+    idx = json.dumps({"files": [bad, "forecasts_2026-12.jsonl"]}).encode()
+    site = FakeSite({"status.json": b"{}", "history/index.json": idx,
+                     "history/forecasts_2026-12.jsonl": b"b\n"})
+    got = pages.restore("https://x", tmp_path, SPOTS, fetch=site)
+    assert got["history_files"] == 1
+    assert [c for c in site.calls if c.startswith("history/")] == [
+        "history/index.json", "history/forecasts_2026-12.jsonl"]  # the bad name is never fetched
+    assert json.loads((tmp_path / "history/index.json").read_text())["files"] == ["forecasts_2026-12.jsonl"]
+
+
+# ------------------------------------------------ B5: forecast.json without updated_ts
+def test_status_tolerates_forecast_without_updated_ts(tmp_path):
+    (tmp_path / "quebra-mar").mkdir()
+    (tmp_path / "quebra-mar" / "forecast.json").write_text(json.dumps({"source": "open-meteo"}))
+    st = pages.write_status(tmp_path, ["quebra-mar"], RUN, NOW)
+    s = st["spots"]["quebra-mar"]
+    assert s["age_min"] is None and not s["ok_this_run"]
+    assert "quebra-mar: forecast.json sem updated_ts" in st["warnings"]

@@ -155,3 +155,22 @@ def test_fetch_requests_14_days_local_tz_and_daily_vars():
     wp = [p for u, p in seen if u == OM.WEATHER_URL][0]
     assert {"temperature_2m", "weather_code", "wind_speed_10m"} <= set(wp["hourly"].split(","))
     assert set(wp["daily"].split(",")) == set(OM.DAILY_VARS)
+
+
+# ------------------------------------------------ B6: north (0 deg) is a real direction
+def test_blend_train_keeps_north_from_weighted_mean():
+    # b has zero height: its direction must not pull the blend. The height-weighted mean
+    # is exactly 0.0 (north); the old `or` took that as "missing" and fell back to the
+    # plain-weight mean (~34 deg, dragged towards b's 90 deg).
+    a, b = {"h": 1.0, "p": 10, "d": 0.0}, {"h": 0.0, "p": 8, "d": 90.0}
+    assert OM.blend_train(a, b, 0.6, 0.4)["d"] == 0.0
+
+
+def test_blend_train_zero_heights_fall_back_to_plain_weights():
+    a, b = {"h": 0.0, "p": 10, "d": 0.0}, {"h": 0.0, "p": 8, "d": 90.0}
+    assert 30 < OM.blend_train(a, b, 0.6, 0.4)["d"] < 40
+
+
+def test_wdir_north_is_zero_not_360():
+    d = OM.wdir([(30.0, 0.24), (330.0, 0.24)])  # symmetric around north
+    assert 0.0 <= d < 360.0 and min(d, 360 - d) < 1e-9

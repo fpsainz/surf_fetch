@@ -290,6 +290,17 @@ def run_spot(cfg: dict, args, html=None) -> int:
     return 0
 
 
+def run_spot_isolated(cfg: dict, args, html=None) -> int:
+    """run_spot that never raises: an unexpected error (payload that changed shape, a
+    bug in quality/render) costs only this spot, so --all still updates the others."""
+    try:
+        return run_spot(cfg, args, html)
+    except Exception:  # noqa: BLE001 - one bad spot must not stop the run
+        log.exception("%s: unexpected error; files left from before (or partially "
+                      "updated) are kept, exit code will be 1", cfg.get("key"))
+        return 1
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
@@ -312,7 +323,7 @@ def main(argv=None) -> int:
             from surf import render_html
             html = stack.enter_context(render_html.HtmlRenderer())  # one Chromium for every spot
         # exit 1 if any spot failed (its previous files are kept)
-        rc = max([run_spot(cfg, args, html) for cfg in cfgs])
+        rc = max([run_spot_isolated(cfg, args, html) for cfg in cfgs])
     if len(cfgs) > 1:
         log.warning("%d spots processed in %.1f s", len(cfgs), time.monotonic() - t0)
     return rc

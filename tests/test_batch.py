@@ -106,3 +106,46 @@ def test_metar_requested_once_per_station(tmp_path, monkeypatch):
     monkeypatch.setattr(surf_fetch, "ROOT", tmp_path)
     assert surf_fetch.main(["--all", "--provider", "openmeteo", "--spots-file", str(small)]) == 0
     assert len(calls) == 1
+
+
+# ------------------------------------------------ A4: a bad payload costs one spot, not the run
+class BrokenPointSession(BatchSession):
+    """Marine payload of the second location has a malformed `time` column."""
+    def get(self, url, params=None, timeout=None):
+        r = super().get(url, params, timeout)
+        if url == OM.MARINE_URL and params.get("models") == "best_match" and isinstance(r._body, list):
+            r._body[1]["hourly"]["time"] = 12345  # not a list: enumerate() raises TypeError
+        return r
+
+
+def test_parse_error_marks_only_that_spot():
+    out = OM.fetch_many(pts(3), batch_size=3, sess=BrokenPointSession())
+    assert isinstance(out["s0"], dict) and isinstance(out["s2"], dict)
+    assert isinstance(out["s1"], ProviderError) and "TypeError" in str(out["s1"])
+
+
+class GarbageBatchSession(BatchSession):
+    """The whole batch answer has the wrong shape (a list of strings)."""
+    def get(self, url, params=None, timeout=None):
+        n = len(params["latitude"].split(","))
+        return Resp(200, ["garbage"] * n)
+
+
+def test_batch_parse_error_marks_only_that_batch():
+    out = OM.fetch_many(pts(2), batch_size=2, sess=GarbageBatchSession())
+    assert set(out) == {"s0", "s1"} and all(isinstance(v, ProviderError) for v in out.values())
+
+
+def test_all_keeps_going_after_unexpected_error(tmp_path, monkeypatch):
+    spots = {k: {"name": k, "lat": -23.9, "lon": -46.3} for k in ("a", "b", "c")}
+    (tmp_path / "spots.json").write_text(json.dumps(spots))
+    seen = []
+
+    def fake_run_spot(cfg, args, html=None):
+        seen.append(cfg["key"])
+        if cfg["key"] == "b":
+            raise KeyError("swells")  # e.g. a parse/render bug in one spot
+        return 0
+    monkeypatch.setattr(surf_fetch, "run_spot", fake_run_spot)
+    rc = surf_fetch.main(["--all", "--provider", "surfline", "--spots-file", str(tmp_path / "spots.json")])
+    assert seen == ["a", "b", "c"] and rc == 1

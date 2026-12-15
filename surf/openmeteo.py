@@ -54,6 +54,9 @@ DAILY_VARS = ("temperature_2m_max", "temperature_2m_min", "precipitation_probabi
 # (a model whose column is all null is left out of the blend by _pick).
 FORECAST_DAYS = 14
 BATCH_SIZE = 15  # locations per request (URL stays short; one bad batch hurts few spots)
+# What a payload with an unexpected shape raises while being parsed: converted to
+# ProviderError so it costs one spot (or one batch), never the whole run.
+PARSE_ERRORS = (KeyError, IndexError, TypeError, ValueError, AttributeError)
 
 MARINE_EU = ("best_match",)
 MARINE_US = ("ncep_gfswave016", "ncep_gfswave025")
@@ -85,16 +88,19 @@ def wdir(pairs: list[tuple[float | None, float]]) -> float | None:
     y = sum(w * math.cos(math.radians(d)) for d, w in pairs)
     if abs(x) < 1e-9 and abs(y) < 1e-9:
         return pairs[0][0]
-    return math.degrees(math.atan2(x, y)) % 360
+    d = math.degrees(math.atan2(x, y)) % 360
+    return 0.0 if d >= 360 else d  # -1e-15 % 360 == 360.0: north is 0
 
 
 def blend_train(a: dict | None, b: dict | None, wa: float, wb: float) -> dict | None:
     if not a or not b:
         return a or b
+    d = wdir([(a.get("d"), wa * (a["h"] or 0)), (b.get("d"), wb * (b["h"] or 0))])
+    if d is None:  # both heights zero: plain weights (0.0 = north is a real direction)
+        d = wdir([(a.get("d"), wa), (b.get("d"), wb)])
     return {"h": wmean([(a["h"], wa), (b["h"], wb)]),
             "p": wmean([(a.get("p"), wa), (b.get("p"), wb)]),
-            "d": wdir([(a.get("d"), wa * (a["h"] or 0)), (b.get("d"), wb * (b["h"] or 0))])
-            or wdir([(a.get("d"), wa), (b.get("d"), wb)])}
+            "d": d}
 
 
 def pair_swells(a: list[dict], b: list[dict]) -> list[tuple[dict | None, dict | None]]:
@@ -327,6 +333,9 @@ def _fetch_batch(sess, points: list[dict], days: int, tz: str) -> dict[str, dict
             out[p["key"]] = {"source": SOURCE, **res, "models_used": used, "extra": {}}
         except ProviderError as e:
             out[p["key"]] = e
+        except PARSE_ERRORS as e:
+            log.warning("open-meteo: bad payload for %s: %s: %s", p["key"], type(e).__name__, e)
+            out[p["key"]] = ProviderError(f"Open-Meteo payload could not be parsed ({type(e).__name__}: {e})")
     return out
 
 
@@ -350,6 +359,11 @@ def fetch_many(points: list[dict], *, days: int = FORECAST_DAYS, batch_size: int
             except ProviderError as e:
                 log.warning("open-meteo batch of %d spots failed: %s", len(chunk), e)
                 out.update({p["key"]: e for p in chunk})
+            except PARSE_ERRORS as e:  # e.g. a batch answer that isn't a list of dicts
+                log.warning("open-meteo batch of %d spots: bad payload: %s: %s",
+                            len(chunk), type(e).__name__, e)
+                err = ProviderError(f"Open-Meteo batch payload could not be parsed ({type(e).__name__}: {e})")
+                out.update({p["key"]: err for p in chunk})
     return out
 
 
