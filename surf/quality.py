@@ -634,6 +634,17 @@ def next_24h(blocks: list[dict], weather: dict | None, tz: str, now: datetime) -
             "rain": [rain(i) for i in range(8)] if hourly else []}
 
 
+def next_48h(blocks: list[dict], tz: str, now: datetime) -> dict:
+    """Compact 48 h series (16 blocks of 3 h) for the bottom bar chart.
+
+    Shares t0 and the first 8 wave heights with next24 to stay under the 5.5 KB JSON budget:
+    h2 holds hours 24..48 (blocks 8..15), and w holds wind speed (kt) for all 16 blocks.
+    """
+    t0 = int(model.block_start(now.astimezone(ZoneInfo(tz))).timestamp())
+    bs = [b for b in sorted(blocks, key=lambda b: b["ts"]) if b["ts"] >= t0][:16]
+    return {"h2": [_round(b["h_max"]) for b in bs[8:]], "w": [_int(b.get("wind_kt")) for b in bs]}
+
+
 def tide_24h(series: list, now: datetime, tz: str | None = None) -> dict:
     """Hourly tide heights over the 24 h chart window, in cm: 25 points from the start
     of the current 3 h block (same origin as next24, so waves and tide share one axis)."""
@@ -710,6 +721,7 @@ def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | 
         "live_wind_used": live_used,
         "weather_now": weather_now(res.get("weather"), now, prof.lat, prof.lon, tz),
         "next24": next_24h(blocks, res.get("weather"), tz, now),
+        "next48": next_48h(blocks, tz, now),
         "tide_24h": tide_24h(series, now, tz),
         "day": day_view(hours, series, tz, now, prof.lat, prof.lon),
         "daily_forecast": daily_forecast(hours, res.get("weather"), tz, today, prof.lat, prof.lon),

@@ -27,33 +27,63 @@ svg .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoi
 .alert { position: absolute; display: flex; align-items: center; justify-content: center; gap: 8px;
          background: #000; color: #fff; font-weight: 700; white-space: nowrap; }
 
-/* ---------- 1. surf today: now + 3 periods | focus day 06h-21h ---------- */
-.today .left { position: absolute; left: 0; top: 0; width: 360px; height: 272px; padding: 47px 0 10px 12px;
-               display: flex; flex-direction: column; }
-.today .kicker { margin-top: 8px; }
-.today .now { display: flex; align-items: center; justify-content: space-between; width: 340px; }
-.today .hero { font-weight: 700; font-size: 54px; line-height: 56px; letter-spacing: -0.02em; width: 222px; }
-.today .hero small { font-size: 28px; letter-spacing: 0; margin-left: 2px; }
-.today .cond { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 104px; }
-.today .cond .lvl { font-weight: 700; font-size: 16px; letter-spacing: 0.02em; width: 104px; }
-.today .swell { display: flex; align-items: center; gap: 8px; margin-top: 1px; font-weight: 700; white-space: nowrap; }
-.today .swell .dir { font-size: 20px; }
-.today .swell .wind { font-size: 17px; margin-left: 8px; }
-.today .detail { font-weight: 600; font-size: 11px; margin-top: 4px; width: 340px; }
-.today .periods { margin-top: auto; width: 340px; height: 80px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.per { border: 1px solid #000; border-radius: 8px; padding: 6px 7px 0; display: flex; flex-direction: column; min-width: 0; }
-.per.best { border-width: 3px; padding: 4px 5px 0; }
-.per.good { background: #000; color: #fff; }
-.per.past { border-style: dashed; }
-.per .pn { font-weight: 700; font-size: 9px; letter-spacing: 0.02em; white-space: nowrap; }
-.per .ph { font-weight: 700; font-size: 19px; line-height: 22px; margin-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.per .ph small { font-size: 12px; margin-left: 1px; }
-.per .pc { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-weight: 700; font-size: 9px; white-space: nowrap; }
-.per .pw { font-weight: 600; font-size: 9.5px; margin-top: 5px; }
-.today .right { position: absolute; left: 368px; top: 0; width: 424px; height: 272px; }
-.today .alert { left: 0; right: 44px; top: 7px; height: 26px; border-radius: 13px; font-size: 13px; padding: 0 10px; }
-.today .legend { right: 48px; }
-.today .dayhead { position: absolute; left: 8px; font-weight: 700; font-size: 10px; letter-spacing: 0.03em; line-height: 14px; }
+/* ---------- 1. surf today: inverted header (clock slot) + hero + compasses/tides + 48h bars ---------- */
+.today .inv-hdr { position: absolute; left: 0; top: 0; width: 792px; height: 48px; background: #000; color: #fff; }
+.today .hl { position: absolute; left: 12px; top: 4px; width: 520px; height: 40px; display: flex; flex-direction: column; justify-content: center; }
+.today .htop { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.today .hname { font-weight: 700; font-size: 21px; line-height: 24px; letter-spacing: -0.01em; max-width: 240px; flex-shrink: 0; }
+.today .reg { font-weight: 600; font-size: 12px; line-height: 14px; padding-left: 8px; border-left: 1px solid #fff; max-width: 260px; }
+.today .halert { display: flex; align-items: center; gap: 4px; background: #fff; color: #000; font-weight: 700; font-size: 10.5px;
+                 height: 19px; padding: 0 7px; border-radius: 10px; max-width: 270px; min-width: 0; }
+.today .halert svg { flex: none; }
+.today .hsub { font-weight: 600; font-size: 10.5px; line-height: 14px; display: flex; align-items: center; gap: 6px; margin-top: 1px; white-space: nowrap; }
+.today .inv-hdr .pager { position: absolute; left: 538px; top: 20px; right: auto; }
+.today .clock-sep { position: absolute; left: 572px; top: 8px; width: 1px; height: 32px; background: #fff; }
+.today .clock-slot { position: absolute; left: 576px; top: 0; width: 216px; height: 48px; background: #000; }
+
+.today .mid { position: absolute; left: 0; top: 48px; width: 792px; height: 114px; display: flex; align-items: stretch; }
+.today .vdiv { width: 1px; background: #000; margin: 7px 0; flex: none; }
+.today .hdiv { position: absolute; left: 0; top: 162px; width: 792px; height: 1px; background: #000; }
+
+.today .left { width: 272px; padding: 6px 10px 4px 12px; display: flex; flex-direction: column; justify-content: space-between; flex: none; }
+.today .krow { display: flex; align-items: center; gap: 6px; }
+.today .now { display: flex; align-items: center; gap: 8px; margin-top: 1px; }
+.today .wave-ic { flex: none; }
+.today .hero { font-weight: 700; font-size: 42px; line-height: 44px; letter-spacing: -0.025em; width: 198px; }
+.today .hero small { font-size: 22px; letter-spacing: 0; margin-left: 1px; }
+.today .qrow { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.today .stars { flex: none; }
+.today .qlvl { font-weight: 700; font-size: 13px; letter-spacing: 0.02em; max-width: 112px; }
+.today .sc-pill { font-weight: 700; font-size: 10px; padding: 1px 5px; border: 1px solid #000; border-radius: 8px; font-variant-numeric: tabular-nums; flex: none; }
+.today .sc-pill.good { background: #000; color: #fff; }
+.today .detail { font-weight: 600; font-size: 10px; line-height: 13px; width: 250px; }
+
+.today .mod { padding: 6px 8px 4px; display: flex; flex-direction: column; flex: none; }
+.today .mod-sw { width: 176px; }
+.today .mod-wd { width: 176px; }
+.today .mod-td { width: 165px; padding-right: 10px; }
+.today .mhd { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 10px; letter-spacing: 0.06em; margin-bottom: 3px; }
+.today .mhd .trend { font-size: 9px; letter-spacing: 0.02em; }
+.today .cbody { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.today .compass { flex: none; }
+.today .cdata { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.today .cbig { font-weight: 700; font-size: 24px; line-height: 25px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.today .cdir { font-weight: 700; font-size: 12px; line-height: 14px; font-variant-numeric: tabular-nums; width: 82px; }
+.today .csub { font-weight: 600; font-size: 10px; line-height: 13px; font-variant-numeric: tabular-nums; width: 82px; }
+.today .wbadge { display: inline-block; align-self: flex-start; font-weight: 700; font-size: 9.5px; line-height: 12px; padding: 1px 4px; border: 1px solid #000; border-radius: 3px; }
+.today .wbadge.off { background: #000; color: #fff; }
+
+.today .tides { display: flex; flex-direction: column; gap: 4px; margin-top: 3px; }
+.today .trow { display: flex; align-items: center; gap: 5px; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.today .trow svg { flex: none; }
+.today .trow .tt { font-weight: 700; width: 34px; }
+.today .trow .tk { font-weight: 600; font-size: 9.5px; flex: 1; }
+.today .trow .th { font-weight: 700; text-align: right; }
+
+.today .b48-bar { position: absolute; left: 12px; right: 10px; top: 165px; height: 13px; display: flex; align-items: center; justify-content: space-between; }
+.today .b48-title { font-weight: 700; font-size: 9.5px; letter-spacing: 0.06em; }
+.today .b48-leg { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: 9.5px; }
+.today .b48-leg span { display: flex; align-items: center; gap: 4px; }
 
 /* ---------- 2. surf 14 days ---------- */
 .d14 .legend { right: 48px; top: 11px; }

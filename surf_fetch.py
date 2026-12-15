@@ -257,9 +257,12 @@ def run_spot(cfg: dict, args, html=None) -> int:
              "swell_alert": q["swell_alert"],
              "daily_forecast": q["daily_forecast"],
              "next24": q["next24"],
+             "next48": q["next48"],
              "tide_24h": q["tide_24h"],
              "day": q["day"],
              **(res.get("extra") or {})}
+    if cfg.get("region"):
+        extra["region"] = cfg["region"]
     if errors:
         extra["fallback"] = "; ".join(errors)[:80]
     if q["live_wind_used"]:

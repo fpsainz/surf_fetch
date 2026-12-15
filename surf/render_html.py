@@ -130,19 +130,125 @@ def arrow_svg(from_deg, size=26) -> str:
 
 
 
-def conf_svg(level) -> str:
+def conf_svg(level, color="#000") -> str:
     k = R.CONF_FILLED.get(level)
     if not k:
         return ""
     dots = "".join(f'<circle cx="{4 + i * 8.5}" cy="4.5" r="{3.2 if i < k else 2.8}" '
-                   + ('fill="#000"/>' if i < k else 'fill="none" stroke="#000" stroke-width="1"/>') for i in range(3))
+                   + (f'fill="{color}"/>' if i < k else f'fill="none" stroke="{color}" stroke-width="1"/>')
+                   for i in range(3))
     return f'<span>CONF</span><svg width="26" height="9" viewBox="0 0 26 9">{dots}</svg>'
 
 
-def warn_svg(size=15) -> str:
-    """Warning triangle in currentColor with the mark cut out (for the black alert pills)."""
-    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24"><path d="M12 1.5 L23 21.5 H1 Z" fill="currentColor"/>'
-            '<rect x="10.6" y="8" width="2.8" height="7.5" fill="#000"/><rect x="10.6" y="17" width="2.8" height="2.8" fill="#000"/></svg>')
+def warn_svg(size=15, fg="currentColor", cut="#000") -> str:
+    """Warning triangle in fg with the exclamation mark cut out in cut."""
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24"><path d="M12 1.5 L23 21.5 H1 Z" fill="{fg}"/>'
+            f'<rect x="10.6" y="8" width="2.8" height="7.5" fill="{cut}"/>'
+            f'<rect x="10.6" y="17" width="2.8" height="2.8" fill="{cut}"/></svg>')
+
+
+def wave_icon_svg(size=44) -> str:
+    """Bold curling ocean wave glyph for the main hero block (viewBox 44x38)."""
+    return (
+        f'<svg class="wave-ic" width="{size}" height="{round(size * 38 / 44)}" viewBox="0 0 44 38">'
+        '<path d="M2 29 C8 29 12 23 15 16 C18 8 24 4 31 5 C36 6 39 10 38 15 C37 18 33 19 31 17 '
+        'C29 15 30 12 32 12 C28 10 24 13 24 18 C24 23 28 27 35 27 L42 27 L42 32 L2 32 Z" fill="#000"/>'
+        '<path d="M2 35 Q12 32 22 35 T42 35" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round"/>'
+        '</svg>'
+    )
+
+
+def stars_svg(score, count=5, size=14) -> str:
+    """5-star quality rating mapped from 0..10 score (filled, half-filled, or outline)."""
+    import math
+    s = 0.0 if score is None else max(0.0, min(10.0, float(score)))
+    halves = int(s + 0.5)  # 0..10 half-stars -> 0.0 .. 5.0 stars (round-half-up)
+    gap = 2
+    step = size + gap
+    W = count * size + (count - 1) * gap
+    star_d = "M7 0.7 L8.9 4.7 L13.3 5.3 L10.1 8.4 L10.9 12.8 L7 10.7 L3.1 12.8 L3.9 8.4 L0.7 5.3 L5.1 4.7 Z"
+    out = []
+    for i in range(count):
+        tx = i * step
+        rem = halves - i * 2
+        if rem >= 2:
+            out.append(f'<g transform="translate({tx} 0)"><path d="{star_d}" fill="#000" stroke="#000" stroke-width="1"/></g>')
+        elif rem == 1:
+            cid = f"sh{i}"
+            out.append(
+                f'<defs><clipPath id="{cid}"><rect x="0" y="0" width="7" height="14"/></clipPath></defs>'
+                f'<g transform="translate({tx} 0)">'
+                f'<path d="{star_d}" fill="#000" clip-path="url(#{cid})"/>'
+                f'<path d="{star_d}" fill="none" stroke="#000" stroke-width="1.2"/></g>'
+            )
+        else:
+            out.append(f'<g transform="translate({tx} 0)"><path d="{star_d}" fill="none" stroke="#000" stroke-width="1.2"/></g>')
+    return f'<svg class="stars" width="{W}" height="{size}" viewBox="0 0 {W} 14">{"".join(out)}</svg>'
+
+
+def compass_svg(from_deg, kind="swell", size=74) -> str:
+    """Graphic compass rose (circle + cardinal ticks/labels + exact-angle arrow).
+
+    Arrow points where the swell/wind travels (from_deg + 180), with an origin dot
+    on the rim at from_deg so both incoming direction and travel vector are obvious.
+    """
+    import math
+    c = size / 2
+    r = 25.0
+    out = [
+        f'<circle cx="{n(c)}" cy="{n(c)}" r="{n(r)}" fill="none" stroke="#000" stroke-width="1.5"/>',
+    ]
+    # 8 radial ticks around the rim
+    for k in range(8):
+        ang = math.radians(k * 45 - 90)
+        inner = r - (3.5 if k % 2 == 0 else 2.2)
+        out.append(
+            f'<line x1="{n(c + math.cos(ang) * inner)}" y1="{n(c + math.sin(ang) * inner)}" '
+            f'x2="{n(c + math.cos(ang) * r)}" y2="{n(c + math.sin(ang) * r)}" '
+            f'stroke="#000" stroke-width="{"1.5" if k % 2 == 0 else "1"}"/>'
+        )
+    # Cardinal letters around the circle
+    out.append(_ctext(c, 5.5, "N", 8.5, weight=700))
+    out.append(_ctext(c, size - 5.0, "S", 8, weight=600))
+    out.append(_ctext(size - 5.0, c, "L", 8, weight=600))
+    out.append(_ctext(5.0, c, "O", 8, weight=600))
+    if from_deg is not None:
+        travel = (float(from_deg) + 180.0) % 360.0
+        # Origin dot at incoming bearing on rim
+        a_from = math.radians(float(from_deg) - 90.0)
+        ox, oy = c + math.cos(a_from) * (r - 1.5), c + math.sin(a_from) * (r - 1.5)
+        out.append(f'<circle cx="{n(ox)}" cy="{n(oy)}" r="2.6" fill="#000"/>')
+        ar = r - 6.5
+        if kind == "swell":
+            out.append(
+                f'<g transform="translate({n(c)} {n(c)}) rotate({n(travel)})">'
+                f'<line x1="0" y1="{n(ar - 1)}" x2="0" y2="{n(-ar + 8)}" stroke="#000" stroke-width="3" stroke-linecap="round"/>'
+                f'<path d="M0 {n(-ar - 1)} L6.5 {n(-ar + 10)} L-6.5 {n(-ar + 10)} Z" fill="#000"/></g>'
+            )
+        else:
+            # Wind arrow: crisply distinct hollow dart + feathered tail
+            out.append(
+                f'<g transform="translate({n(c)} {n(c)}) rotate({n(travel)})">'
+                f'<line x1="0" y1="{n(ar - 1)}" x2="0" y2="{n(-ar + 9)}" stroke="#000" stroke-width="2.2"/>'
+                f'<line x1="-4.5" y1="{n(ar - 2)}" x2="4.5" y2="{n(ar - 2)}" stroke="#000" stroke-width="1.8"/>'
+                f'<path d="M0 {n(-ar - 1)} L6 {n(-ar + 10.5)} L0 {n(-ar + 7.5)} L-6 {n(-ar + 10.5)} Z" '
+                'fill="#fff" stroke="#000" stroke-width="1.8" stroke-linejoin="round"/></g>'
+            )
+    else:
+        out.append(_ctext(c, c, "--", 10))
+    return f'<svg class="compass" width="{size}" height="{size}" viewBox="0 0 {size} {size}">{"".join(out)}</svg>'
+
+
+def _hatch_pattern(pid: str) -> str:
+    """Pixel-aligned 4x4 diagonal hatch (25% density) for crisp 1-bit wind bars."""
+    return (
+        f'<defs><pattern id="{pid}" width="4" height="4" patternUnits="userSpaceOnUse">'
+        '<rect x="0" y="3" width="1" height="1" fill="#000"/>'
+        '<rect x="1" y="2" width="1" height="1" fill="#000"/>'
+        '<rect x="2" y="1" width="1" height="1" fill="#000"/>'
+        '<rect x="3" y="0" width="1" height="1" fill="#000"/>'
+        '</pattern></defs>'
+    )
 
 
 
@@ -202,11 +308,12 @@ def _header(fc: dict, sub: str, width: int) -> str:
             f'<div class="sub">{sub}</div></div>')
 
 
-def _pager(screen: str) -> str:
-    """Page indicator in the top-right corner: ● ○ ○ / ○ ● ○ / ○ ○ ●."""
+def _pager(screen: str, color="#000") -> str:
+    """Page indicator: ● ○ ○ / ○ ● ○ / ○ ○ ●."""
     k = SCREENS.index(screen)
     dots = "".join(f'<circle cx="{3.5 + i * 9.5}" cy="4" r="{2.6 if i == k else 2.3}" '
-                   + ('fill="#000"/>' if i == k else 'fill="none" stroke="#000" stroke-width="1"/>') for i in range(3))
+                   + (f'fill="{color}"/>' if i == k else f'fill="none" stroke="{color}" stroke-width="1"/>')
+                   for i in range(3))
     return f'<svg class="pager" width="27" height="8" viewBox="0 0 27 8">{dots}</svg>'
 
 
@@ -396,57 +503,272 @@ def _period_html(name: str, p: dict | None, best: bool) -> str:
             f'<div class="pc">{seg_svg(k, 10, 6, 2)}<span>{e(lab)}</span></div><div class="pw fit">{e(info)}</div></div>')
 
 
+def _chart_48h(fc: dict) -> str:
+    """Bottom 48 h evolution bar chart (792x94 at y=178): paired solid black wave bars (m)
+    and diagonal-hatched wind bars (kt) every 3 h, with values on top and hour/day axis."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    W, H = 792, 94
+    gx0, gx1 = 32, W - 8
+    top_y, base_y = 16, 75
+    n24 = fc.get("next24") or {}
+    n48 = fc.get("next48") or {}
+    blocks = fc.get("blocks") or []
+    t0 = n48.get("t0") or n24.get("t0") or (blocks[0]["ts"] if blocks else None)
+    if "h" in n48:
+        hs = list(n48["h"])
+    elif n24.get("h") or n48.get("h2"):
+        hs = list(n24.get("h") or []) + list(n48.get("h2") or [])
+    else:
+        hs = [b.get("h_max") for b in blocks]
+    ws = list(n48.get("w") or [b.get("wind_kt") for b in blocks])
+    count = min(16, max(len(hs), len(ws)))
+    hs = (hs + [None] * count)[:count]
+    ws = (ws + [None] * count)[:count]
+
+    out = [_hatch_pattern("hatch48")]
+    if not t0 or count == 0 or (all(v is None for v in hs) and all(v is None for v in ws)):
+        out.append(_hline(gx0, gx1, base_y))
+        out.append(_ctext((gx0 + gx1) / 2, 46, "EVOLUÇÃO 48H INDISPONÍVEL", 11))
+        return _svg(W, H, "".join(out), style="top:178px")
+
+    zone = ZoneInfo(fc.get("tz") or "UTC")
+    slot = (gx1 - gx0) / count
+    hmax = max([v for v in hs if v is not None] + [1.0]) * 1.05
+    wmax = max([v for v in ws if v is not None] + [18]) * 1.05
+    plot_h = base_y - top_y
+
+    # Subtle dotted horizontal wave-height guides (at most 2 marks for visual clarity)
+    marks = [m for m in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0) if m <= hmax * 0.96]
+    if len(marks) > 2:
+        marks = [marks[len(marks) // 2 - 1], marks[-1]]
+    for m in marks:
+        gy = base_y - m / hmax * plot_h
+        out.append(_hline(gx0, gx1, gy, dash="1 3"))
+        out.append(_ctext(gx0 - 4, gy, f"{m:.1f}m", 8, "end", weight=600))
+
+    bar_w = min(15, max(8, int(slot * 0.34)))
+    wind_w = min(13, max(7, int(slot * 0.30)))
+    gap = 2
+    pair_w = bar_w + gap + wind_w
+
+    for i in range(count):
+        ts = t0 + i * 10800
+        lt = datetime.fromtimestamp(ts, zone)
+        cx = gx0 + slot * (i + 0.5)
+        x_wave = round(cx - pair_w / 2)
+        x_wind = x_wave + bar_w + gap
+
+        # Midnight divider between days
+        if i > 0 and lt.hour == 0:
+            dx = int(gx0 + slot * i) + 0.5
+            out.append(f'<line class="crisp" x1="{dx}" y1="2" x2="{dx}" y2="{base_y}" '
+                       'stroke="#000" stroke-width="1" stroke-dasharray="2 2"/>')
+
+        # Solid black wave height bar
+        hv = hs[i]
+        if hv is not None:
+            bh = max(2, round(hv / hmax * plot_h)) if hv > 0 else 1
+            by = base_y - bh
+            out.append(f'<rect class="crisp" x="{x_wave}" y="{by}" width="{bar_w}" height="{bh}" fill="#000"/>')
+            out.append(_text(x_wave + bar_w / 2, by - 3, f"{hv:.1f}", 8.5, cls="halo", weight=700))
+
+        # Hatched wind speed bar
+        wv = ws[i]
+        if wv is not None:
+            wh = max(2, round(wv / wmax * plot_h)) if wv > 0 else 1
+            wy = base_y - wh
+            out.append(
+                f'<rect class="crisp" x="{x_wind + 0.5}" y="{wy + 0.5}" width="{wind_w - 1}" '
+                f'height="{max(1, wh - 1)}" fill="url(#hatch48)" stroke="#000" stroke-width="1"/>'
+            )
+            out.append(_text(x_wind + wind_w / 2, wy - 3, f"{wv}", 8, cls="halo", weight=600))
+
+        # X-axis hour / day marker
+        if lt.hour == 0:
+            dow = R.DOW_PT[lt.weekday()]
+            out.append(f'<rect x="{n(cx - 16)}" y="{base_y + 4}" width="32" height="13" rx="6.5" fill="#000"/>')
+            out.append(f'<g fill="#fff">{_ctext(cx, base_y + 10.5, dow, 9.5, weight=700)}</g>')
+        else:
+            out.append(_ctext(cx, base_y + 10.5, f"{lt.hour:02d}h", 8.5, weight=700))
+
+    out.append(_hline(gx0 - 2, gx1, base_y))
+    return _svg(W, H, "".join(out), style="top:178px")
+
+
+def _tides_or_period_panel(fc: dict) -> str:
+    """Right telemetry column: upcoming tide highs/lows or period trend fallback."""
+    tides = (fc.get("tides") or [])[:4]
+    if tides:
+        trend = fc.get("tide_trend") or ""
+        t_short = {"ENCHENDO": "▲ ENCH.", "VAZANDO": "▼ VAZ.", "PARADA": "• PAR."}.get(trend, trend)
+        rows = []
+        for t in tides:
+            hi = t.get("type") == "CHEIA"
+            tri = sun_tri_svg(hi, 9)
+            hv = "--" if t.get("h") is None else f"{t['h']:.1f}m"
+            rows.append(
+                f'<div class="trow">{tri}<span class="tt">{e(t.get("time", "--"))}</span>'
+                f'<span class="tk">{e("CHEIA" if hi else "SECA")}</span>'
+                f'<span class="th">{e(hv)}</span></div>'
+            )
+        return (
+            f'<div class="mhd"><span>MARÉS</span><span class="trend">{e(t_short)}</span></div>'
+            f'<div class="tides">{"".join(rows)}</div>'
+        )
+
+    # Fallback when tide data isn't available: show swell period trend
+    blocks = fc.get("blocks") or []
+    rows = []
+    ps = [b.get("period") for b in blocks[:4] if b.get("period") is not None]
+    if len(ps) >= 2:
+        diff = ps[-1] - ps[0]
+        trend = "↗ SUBINDO" if diff >= 1 else ("↘ CAINDO" if diff <= -1 else "→ ESTÁVEL")
+    else:
+        trend = ""
+    for b in blocks[:4]:
+        per = "--" if b.get("period") is None else f"{b['period']}s"
+        card = b.get("swell_card") or ""
+        rows.append(
+            f'<div class="trow"><span class="tt">{e(b.get("time", "--"))}</span>'
+            f'<span class="tk">{e(card)}</span><span class="th">{e(per)}</span></div>'
+        )
+    if not rows:
+        rows.append('<div class="trow"><span>SEM DADOS</span></div>')
+    return (
+        f'<div class="mhd"><span>PERÍODO</span><span class="trend">{e(trend)}</span></div>'
+        f'<div class="tides">{"".join(rows)}</div>'
+    )
+
+
 def screen_forecast(fc: dict) -> str:
     wn = fc.get("weather_now") or {}
     src = "SL" if fc.get("source") == "surfline" else "OM"
     temp = f"{wn['temp_c']}°C" if wn.get("temp_c") is not None else ""
-    sub = " · ".join(t for t in (R._updated_label(fc), src, temp) if t)
-    left = []
-    hdr = _header(fc, f'<span>{e(sub)}</span>{conf_svg(fc.get("confidence"))}', 340)
+    region = fc.get("region") or ""
+    a = fc.get("swell_alert")
+
+    # 1. Inverted header bar (y=0..48), reserving x=576..792 (covers 580..792) completely clean for ESP32 clock
+    if a:
+        top_right = (
+            f'<div class="halert">{warn_svg(13, fg="#000", cut="#fff")}'
+            f'<span class="fit">{e(R._alert_text(a))}</span></div>'
+        )
+        sub_parts = [region, R._updated_label(fc), src, temp]
+    else:
+        top_right = f'<span class="reg fit">{e(region)}</span>' if region else ""
+        sub_parts = [R._updated_label(fc), src, temp]
+    sub = " · ".join(t for t in sub_parts if t)
+    hdr = (
+        '<div class="inv-hdr">'
+        '<div class="hl">'
+        f'<div class="htop"><span class="hname fit">{e(fc.get("spot", "?"))}</span>{top_right}</div>'
+        f'<div class="hsub"><span>{e(sub)}</span>{conf_svg(fc.get("confidence"), "#fff")}</div>'
+        '</div>'
+        f'{_pager("forecast", "#fff")}'
+        '<div class="clock-sep"></div>'
+        '<div class="clock-slot"></div>'
+        '</div>'
+    )
+
+    # 2. Middle row: left hero block + center/right compasses & tides
     blocks = fc.get("blocks") or []
     b = blocks[0] if blocks else {}
     if b:
         h0 = int(b["time"][:2])
-        left.append(f'<div class="kicker">AGORA&nbsp; {h0:02d}h–{(h0 + 3) % 24:02d}h</div>')
+        live = '<span class="tag">LIVE</span>' if b.get("live") else ""
         hs = R._fmt_h(b).replace("-", "–")
         unit = "<small>m</small>" if hs != "--" else ""
-        k, lab = level(b.get("score"))
-        cond = f'<div class="cond">{seg_svg(k, 19, 11, 4)}<div class="lvl fit">{e(lab)}</div></div>'
-        left.append(f'<div class="now"><div class="hero fit">{e(hs)}{unit}</div>{cond}</div>')
-        sw = " ".join(t for t in (b.get("swell_card") or "", f"{b['period']}s" if b.get("period") else "") if t) or "--"
-        kt = "--" if b.get("wind_kt") is None else f"{b['wind_kt']}kt"
-        wind = f"{kt} {R.WIND_PT_UP.get(b.get('wind_type'), '')}".strip()
-        arrow = arrow_svg(b["swell_dir"], 22) if b.get("swell_dir") is not None else ""
-        live = '<span class="tag">LIVE</span>' if b.get("live") else ""
-        left.append(f'<div class="swell">{arrow}<span class="dir">{e(sw)}</span>'
-                    f'<span class="wind">{e(wind)}</span>{live}</div>')
+        sc = b.get("score")
+        k, lab = level(sc)
+        sc_txt = f"{sc:.1f}" if sc is not None else "--"
+        sc_cls = "sc-pill good" if sc is not None and sc >= GOOD_SCORE else "sc-pill"
         bits = []
         if b.get("energy_kj") is not None:
             bits.append(f"Energia {b.get('power_label', '')} {b['energy_kj']:.1f}kJ")
-        if fc.get("tide_trend"):
-            bits.append(f"Maré {fc['tide_trend']}")
         if b.get("gust_kt") is not None:
             bits.append(f"Rajada {b['gust_kt']}kt")
-        if bits:
-            left.append(f'<div class="detail fit">{e("  ·  ".join(bits))}</div>')
-    day = fc.get("day") or {}
-    periods = (day.get("periods") or [None] * 3)[:3]
-    live_p = [i for i, p in enumerate(periods) if p and not p.get("past") and p.get("s") is not None]
-    best = max(live_p, key=lambda i: (periods[i]["s"], -i)) if live_p else None
-    if best is not None and sum(periods[i]["s"] >= periods[best]["s"] for i in live_p) > 1:
-        best = None  # a tie highlights nothing: the border would point at an arbitrary period
-    left.append('<div class="periods">' + "".join(
-        _period_html(name, p, i == best) for i, ((name, _, _), p) in enumerate(zip(R_PERIODS, periods))) + "</div>")
-    a = fc.get("swell_alert")
-    label = day.get("label") or ""
-    head = f"{label} · 06h–21h" if label else ""
-    right = [_chart_today(fc, bool(a)),
-             _legend([("Ondas (m)", "solid"), ("Maré (m)", "dashed")], f"top:{40 if a else 10}px"),
-             f'<div class="dayhead" style="top:{40 if a else 10}px">{e(head)}</div>']
-    if a:
-        right.append(_alert(a))
-    return (f'{hdr}<div class="left">{"".join(left)}</div><div class="right">{"".join(right)}</div>'
-            + _pager("forecast"))
+        if fc.get("tide_trend"):
+            bits.append(f"Maré {fc['tide_trend']}")
+        detail = f'<div class="detail fit">{e(" · ".join(bits))}</div>' if bits else ""
+        hero = (
+            f'<div class="krow"><span class="kicker">AGORA · {h0:02d}h–{(h0 + 3) % 24:02d}h</span>{live}</div>'
+            f'<div class="now">{wave_icon_svg(44)}<div class="hero fit">{e(hs)}{unit}</div></div>'
+            f'<div class="qrow">{stars_svg(sc, 5, 14)}<span class="qlvl fit">{e(lab)}</span>'
+            f'<span class="{sc_cls}">{e(sc_txt)}</span></div>'
+            f'{detail}'
+        )
+    else:
+        hero = '<div class="kicker">AGORA</div><div class="hero">--</div>'
+
+    # Swell compass module
+    sw_per = f"{b['period']}s" if b.get("period") else "--"
+    sw_card = b.get("swell_card") or "--"
+    sw_deg = f"{b['swell_dir']}°" if b.get("swell_dir") is not None else ""
+    sw_dir_txt = " ".join(t for t in (sw_card, sw_deg) if t)
+    sw_en = f"{b['energy_kj']:.1f}kJ · {b.get('power_label', '')}" if b.get("energy_kj") is not None else ""
+    mod_swell = (
+        '<div class="mod mod-sw">'
+        '<div class="mhd"><span>SWELL</span></div>'
+        f'<div class="cbody">{compass_svg(b.get("swell_dir"), "swell", 74)}'
+        f'<div class="cdata"><div class="cbig">{e(sw_per)}</div>'
+        f'<div class="cdir fit">{e(sw_dir_txt)}</div>'
+        f'<div class="csub fit">{e(sw_en)}</div></div></div>'
+        '</div>'
+    )
+
+    # Wind compass module
+    w_kt = f"{b['wind_kt']}kt" if b.get("wind_kt") is not None else "--"
+    w_type = R.WIND_PT_UP.get(b.get("wind_type"), "")
+    w_type_cls = "wbadge off" if b.get("wind_type") == "Offshore" else "wbadge"
+    w_card = model.cardinal(b.get("wind_dir")) or "--"
+    w_deg = f"{b['wind_dir']}°" if b.get("wind_dir") is not None else ""
+    w_dir_txt = " ".join(t for t in (w_card, w_deg) if t)
+    w_live = '<span class="tag">LIVE</span>' if b.get("live") else ""
+    mod_wind = (
+        '<div class="mod mod-wd">'
+        f'<div class="mhd"><span>VENTO</span>{w_live}</div>'
+        f'<div class="cbody">{compass_svg(b.get("wind_dir"), "wind", 74)}'
+        f'<div class="cdata"><div class="cbig">{e(w_kt)}</div>'
+        + (f'<div class="{w_type_cls}">{e(w_type)}</div>' if w_type else "")
+        + f'<div class="csub fit">{e(w_dir_txt)}</div></div></div>'
+        '</div>'
+    )
+
+    # Tides / Period module
+    mod_tides = f'<div class="mod mod-td">{_tides_or_period_panel(fc)}</div>'
+
+    # 3. Bottom 48h evolution bar chart
+    leg48 = (
+        '<div class="b48-bar">'
+        '<span class="b48-title">EVOLUÇÃO 48H</span>'
+        '<div class="b48-leg">'
+        '<span><svg width="12" height="8" viewBox="0 0 12 8"><rect x="0" y="0" width="12" height="8" fill="#000"/></svg>Onda (m)</span>'
+        '<span><svg width="12" height="8" viewBox="0 0 12 8">'
+        '<defs><pattern id="lh48" width="4" height="4" patternUnits="userSpaceOnUse">'
+        '<rect x="0" y="3" width="1" height="1" fill="#000"/><rect x="1" y="2" width="1" height="1" fill="#000"/>'
+        '<rect x="2" y="1" width="1" height="1" fill="#000"/><rect x="3" y="0" width="1" height="1" fill="#000"/>'
+        '</pattern></defs>'
+        '<rect class="crisp" x="0.5" y="0.5" width="11" height="7" fill="url(#lh48)" stroke="#000" stroke-width="1"/></svg>Vento (kt)</span>'
+        '</div></div>'
+    )
+
+    return (
+        f'{hdr}'
+        f'<div class="mid">'
+        f'<div class="left">{hero}</div>'
+        '<div class="vdiv"></div>'
+        f'{mod_swell}'
+        '<div class="vdiv"></div>'
+        f'{mod_wind}'
+        '<div class="vdiv"></div>'
+        f'{mod_tides}'
+        '</div>'
+        '<div class="hdiv"></div>'
+        f'{leg48}'
+        f'{_chart_48h(fc)}'
+    )
 
 
 R_PERIODS = (("MANHÃ", 6, 11), ("TARDE", 12, 16), ("FIM DE TARDE", 17, 19))

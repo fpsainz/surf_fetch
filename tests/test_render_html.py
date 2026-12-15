@@ -72,47 +72,46 @@ def test_condition_scale_has_4_levels():
     assert bar.count('fill="currentColor"') == 3 and bar.count('fill="none"') == 1
 
 
-def test_screen1_has_no_stars_nor_decimal_pill():
-    html = H.page("forecast", fc14())
-    assert "<polygon" not in html and 'class="pill"' not in html and "RUIM 2.5" not in html
-    assert '<div class="lvl fit">RUIM</div>' in html
-
-
-def test_three_periods_and_the_best_one_is_highlighted():
-    fc = fc14()
-    names = re.findall(r'<div class="pn">([^<]+)</div>', H.page("forecast", fc))
-    assert names == ["MANHÃ", "TARDE", "FIM DE TARDE"]
-    assert len({p["s"] for p in fc["day"]["periods"]}) == 1 and "per best" not in H.page("forecast", fc)  # tie
-    fc["day"]["periods"][1] = dict(fc["day"]["periods"][1], s=5.0)  # TARDE: REGULAR, the best
-    html = H.page("forecast", fc)
-    assert html.count('class="per best"') == 1 and 'class="per best"><div class="pn">TARDE' in html
-    fc["day"]["periods"][2] = dict(fc["day"]["periods"][2], s=6.8)  # BOM: inverted in black
-    assert 'class="per best good"><div class="pn">FIM DE TARDE' in H.page("forecast", fc)
-    fc["day"]["periods"][2]["past"] = True                            # a past period is never the best
-    html = H.page("forecast", fc)
-    assert 'class="per past"><div class="pn">FIM DE TARDE · PASSOU' in html and 'per best"><div class="pn">TARDE' in html
-
-
-def test_chart_covers_the_focus_day_06h_21h():
+def test_screen1_has_inverted_header_stars_wave_icon_and_compasses():
     fc = fc14()
     html = H.page("forecast", fc)
-    assert "HOJE · 06h–21h" in html
+    assert '<div class="inv-hdr">' in html
+    assert ">Morro do Maluf<" in html and ">Baixada e Guarujá<" in html
+    assert '<div class="clock-slot"></div>' in html
+    assert 'class="wave-ic"' in html and 'class="stars"' in html
+    assert html.count('class="compass"') == 2
+    assert f"rotate({(fc['blocks'][0]['swell_dir'] + 180) % 360:g})" in html
+    assert f"rotate({(fc['blocks'][0]['wind_dir'] + 180) % 360:g})" in html
+    assert '<span class="qlvl fit">RUIM</span>' in html
+
+
+def test_screen1_tides_and_period_trend_fallback():
+    fc = fc14()
+    html = H.page("forecast", fc)
+    assert ">MARÉS<" in html and "12:59" in html and "18:36" in html
+    fc["tides"] = []
+    fb = H.page("forecast", fc)
+    assert ">PERÍODO<" in fb and ">MARÉS<" not in fb and "SUBINDO" in fb
+
+
+def test_screen1_48h_bar_chart_and_wind_hatch():
+    fc = fc14()
+    html = H.page("forecast", fc)
+    assert "EVOLUÇÃO 48H" in html and "Onda (m)" in html and "Vento (kt)" in html
+    assert '<pattern id="hatch48" width="4" height="4"' in html and 'fill="url(#hatch48)"' in html
+    # 16 3-hour blocks = 48h: 14 hour labels + 2 midnight day pills (Qua, Qui)
     hours = re.findall(r'>(\d\dh)</text>', html)
-    assert hours == ["06h", "09h", "12h", "15h", "18h", "21h"]
-    fc["day"]["label"] = "AMANHÃ"
-    assert "AMANHÃ · 06h–21h" in H.page("forecast", fc)
+    assert len(hours) == 14 and ">Qua</text>" in html and ">Qui</text>" in html
 
 
-def test_wave_markers_solid_from_score_6_and_tide_pattern():
+def test_screen1_score_pill_and_wind_badge():
     fc = fc14()
-    solid = lambda html: len(re.findall(r'r="4.5" fill="#000"', html))  # noqa: E731
-    assert solid(H.page("forecast", fc)) == sum(s >= 6 for s in fc["day"]["s"]) == 0
-    fc["day"]["s"] = [7.0, 3.0] * 3
     html = H.page("forecast", fc)
-    assert solid(html) == 3
-    assert '<pattern id="d25t" width="2" height="2"' in html and 'fill="url(#d25t)"' in html
-    assert 'stroke-dasharray="4 3"' in html and ">agora<" in html
-    assert html.count('stroke-dasharray="1 3"') == 2  # dotted guides at 0.5 m and 1.0 m
+    assert 'class="sc-pill">2.5<' in html and 'class="sc-pill good"' not in html
+    fc["blocks"][0]["score"] = 6.8
+    fc["blocks"][0]["wind_type"] = "Offshore"
+    good = H.page("forecast", fc)
+    assert 'class="sc-pill good">6.8<' in good and 'class="wbadge off">TERRAL<' in good
 
 
 def test_tide_extremes_from_the_hourly_curve():
@@ -202,29 +201,36 @@ def test_frames_are_crowpanel_bins(maluf):
         assert set(img.convert("L").get_flattened_data()) == {0, 255}  # pure 1-bit, no grey left
 
 
-def test_tide_fill_is_exactly_25_percent(maluf):
-    px = maluf["forecast"].convert("L").load()
-    # under the tide curve and the wave line: one black pixel per 2x2 cell, on even x/y
-    cells = [(x, y) for x in range(600, 640) for y in range(206, 226)]
+def white(img, box):
+    return img.crop(box).convert("L").histogram()[255]
+
+
+def test_clock_slot_is_pure_black_and_14d_fill_is_25_percent(maluf):
+    # Reserved ESP32 clock box (x=576..792, y=0..48, covering 580..792) must stay 100% clean black
+    assert white(maluf["forecast"], (576, 0, 792, 48)) == 0
+    # 14d wave area: exact 25% pattern (one black pixel per 2x2 cell)
+    px = maluf["forecast_14d"].convert("L").load()
+    cells = [(x, y) for x in range(100, 140) for y in range(174, 194)]
     assert sum(px[c] == 0 for c in cells) == len(cells) // 4
-    assert all((px[x, y] == 0) == (x % 2 == 0 and y % 2 == 0) for x, y in cells)
 
 
 def test_no_alert_top_is_clean_and_alert_is_drawn(chromium, maluf):
-    assert black(maluf["forecast"], (480, 0, 585, 32)) == 0  # between the "HOJE · 06h–21h" label and the legend
     assert black(maluf["forecast_14d"], (8, 46, 784, 52)) == 0
     alert = H.frames(fc14(alert=True), chromium)
-    assert black(alert["forecast"], (370, 8, 780, 32)) > 5000
+    # Alert pill in inverted header adds a white pill inside x=140..480, y=5..26, leaving clock slot 100% black
+    assert white(alert["forecast"], (140, 5, 480, 26)) > white(maluf["forecast"], (140, 5, 480, 26)) + 2000
+    assert white(alert["forecast"], (576, 0, 792, 48)) == 0
     assert black(alert["forecast_14d"], (10, 47, 782, 69)) > 10000
     assert alert["weather"].tobytes() == maluf["weather"].tobytes()
 
 
-def test_best_period_turns_black_only_from_bom(chromium, maluf):
+def test_good_score_and_offshore_badges_invert_black(chromium, maluf):
     fc = fc14()
-    fc["day"]["periods"][1] = dict(fc["day"]["periods"][1], s=6.4)
+    fc["blocks"][0]["score"] = 7.4
+    fc["blocks"][0]["wind_type"] = "Offshore"
     good = chromium.shot(H.page("forecast", fc))
-    tarde = (130, 190, 232, 262)  # middle mini-block of the left column
-    assert black(maluf["forecast"], tarde) < 1500 < 4000 < black(good, tarde)
+    assert black(good, (110, 114, 240, 142)) > black(maluf["forecast"], (110, 114, 240, 142)) + 150
+    assert black(good, (530, 96, 610, 122)) > black(maluf["forecast"], (530, 96, 610, 122)) + 250
 
 
 def test_one_chromium_per_run(tmp_path, monkeypatch, chromium):
@@ -267,11 +273,16 @@ def test_frames_match_golden(case, chromium, tmp_path):
 # ---------------------------------------------------------------- shared header / screen 2 polish
 def test_same_header_and_page_indicator_on_every_screen():
     for i, (screen, html) in enumerate(pages(fc14(alert=True)).items()):
-        assert html.count('<div class="hdr"') == 1 and ">Morro do Maluf</div>" in html
+        if screen == "forecast":
+            assert html.count('<div class="inv-hdr">') == 1 and ">Morro do Maluf<" in html
+            dot_color = "#fff"
+        else:
+            assert html.count('<div class="hdr"') == 1 and ">Morro do Maluf</div>" in html
+            dot_color = "#000"
         dots = re.search(r'<svg class="pager".*?</svg>', html).group(0)
-        filled = [m.start() for m in re.finditer(r'fill="#000"', dots)]
+        filled = [m.start() for m in re.finditer(f'fill="{dot_color}"', dots)]
         assert len(filled) == 1 and dots.count('fill="none"') == 2
-        assert dots.index('fill="#000"') > (dots.index('fill="none"') if i else -1)  # ● ○ ○ / ○ ● ○ / ○ ○ ●
+        assert dots.index(f'fill="{dot_color}"') > (dots.index('fill="none"') if i else -1)  # ● ○ ○ / ○ ● ○ / ○ ○ ●
 
 
 def test_14d_wave_area_weekends_and_week_divider():
@@ -299,6 +310,6 @@ def test_14d_labels_never_sit_on_a_guide():
         assert all(not (base - H.CAP * 10 - 2 <= g <= base + 2) for g in guides)
 
 
-def test_name_row_is_pixel_identical_across_screens(maluf):
-    rows = [maluf[s].crop((0, 0, 250, 33)).tobytes() for s in H.SCREENS]
-    assert rows[0] == rows[1] == rows[2]
+def test_secondary_screens_share_header_and_forecast_has_inverted_bar(maluf):
+    assert maluf["forecast_14d"].crop((0, 0, 250, 33)).tobytes() == maluf["weather"].crop((0, 0, 250, 33)).tobytes()
+    assert black(maluf["forecast"], (0, 0, 792, 48)) > 30000  # inverted black header bar across the full top

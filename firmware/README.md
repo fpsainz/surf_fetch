@@ -78,19 +78,18 @@ Ele também fura o cache de ~10 min do CDN do Pages. O arquivo só é aceito com
 26 928 bytes, e a tela é sempre redesenhada, para confirmar o clique. Se o download
 falhar, aparece "Falha ao atualizar" por 3 s e volta a última cópia boa.
 
-## Como economiza bateria
+## Relógio em tempo real, status de sync e estratégia híbrida de refresh
 
-- **Deep sleep** até o próximo **HH:25** (UTC-3, relógio acertado por NTP). Ele só acorda
-  nas horas em que a Action publica (00h, 03h e 06h às 21h), 10 min depois do cron
-  das HH:15. Se o cron mudar, ajuste `UPDATE_HOURS` em `src/main.cpp`.
-- **GET condicional** com `If-None-Match`: se o `.bin` não mudou, o servidor responde
-  **304** sem corpo e a tela não pisca. Mesmo com um 200, se os bytes forem iguais aos que
-  já estão no painel (CRC32), não há refresh.
-- **Cache na flash** (LittleFS): cada uma das 6 telas fica salva com o seu ETag. Trocar de
-  tela por botão usa a cópia local, sem ligar o Wi-Fi, se ela foi validada depois da
-  última publicação. Se não, baixa (ou valida com 304) antes de desenhar.
-- O canal e o BSSID do roteador ficam na memória RTC, e a reconexão pula a varredura.
-- O painel é desligado (GPIO 7 em LOW, mantido durante o sono) depois de cada refresh.
+Na tela principal (`forecast.bin`), o cabeçalho invertido reserva a área direita (`x=576..792, y=0..48`) para o ESP32 desenhar hora (`HH:MM`), data (`TER 15/12`) e o indicador da última sincronização:
+
+- **Sincronização NTP (`America/Sao_Paulo`, `UTC-3`):** sempre que conecta ao Wi-Fi, o RTC interno é acertado via NTP (`a.st1.ntp.br` / `pool.ntp.org`).
+- **Indicador honesto de sincronização (sem enganar o estado do rádio em Deep Sleep):** como o Wi-Fi fica desligado entre os ciclos de rede, o painel persiste na NVS (`sync_st` / `sync_ts`) o resultado da última tentativa real de sync (NTP + busca condicional do `forecast.bin`):
+  - **Sucesso:** ícone de Wi-Fi nítido + `HH:MM` com o horário do último sync.
+  - **Falha / Offline:** ícone de Wi-Fi cortado + `Falha HH:MM` (ou `Offline` se nunca sincronizou / sem hora válida), sinalizando que os dados podem estar defasados.
+- **Partial refresh a cada 1 minuto:** o ESP32 dorme em **Deep Sleep** alinhado à virada exata do minuto (`60 - tm_sec` s), acorda usando só o RTC interno (sem ligar Wi-Fi nem baixar o `forecast.bin`) e atualiza apenas a área do relógio/status (`x=576..792, y=0..48`) via refresh diferencial parcial (~450 ms), sem piscar o restante da tela.
+- **Full refresh completo (`792x272`):** executado automaticamente sempre que uma nova previsão é baixada (nos horários `HH:25` em `UPDATE_HOURS` com GET condicional `If-None-Match`), ao trocar de pico/tela pelo botão ou portal, no clique longo, ou periodicamente a cada **60 minutos** para eliminar qualquer ghosting acumulado.
+- **Cache na flash (LittleFS) + economia de rádio:** cada uma das 6 telas fica salva com seu ETag; em caso de falha do Wi-Fi num horário de atualização, há backoff de 15 min enquanto o relógio segue rodando pelo RTC interno.
+- O canal e o BSSID do roteador ficam na memória RTC (reconexão rápida), e o painel é desligado (`GPIO 7` em `LOW`) durante todo o Deep Sleep.
 
 ## Rede de segurança
 
