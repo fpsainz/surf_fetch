@@ -32,7 +32,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts import build_index  # noqa: E402
 
-SPOT_FILES = ("forecast.json", "forecast.png", "forecast.bmp", "forecast.bin")
+SPOT_FILES = ("forecast.json", "forecast.png", "forecast.bmp", "forecast.bin",
+              "forecast_14d.png", "forecast_14d.bmp", "forecast_14d.bin",
+              "weather.png", "weather.bmp", "weather.bin")
 HISTORY_DIR = "history"
 HISTORY_INDEX = f"{HISTORY_DIR}/index.json"
 STALE_MIN = 180      # data older than this is flagged (hourly schedule -> 3 missed runs)

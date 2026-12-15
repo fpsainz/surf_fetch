@@ -43,6 +43,7 @@ CONF_LABELS = ("BAIXA", "MEDIA", "ALTA")  # index = rank
 DOW_PT = ("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
 DAILY_DAYS = 14
 RAIN_MIN_PCT = 50               # a rain code below this probability reads as cloudy
+UV_LABELS = ((3, "BAIXO"), (6, "MOD"), (8, "ALTO"), (11, "M.ALTO"), (math.inf, "EXTR"))  # WHO bands
 ALERT_MIN_SURF_M, ALERT_MIN_SCORE = 1.0, 6.5
 ALERT_MIN_PERIOD_S = 8.0        # the size criterion needs organized swell, not frontal wind sea
 ALERT_NEAR_H = 6                # the next 6 h are already on screen (blocks)
@@ -450,19 +451,41 @@ def weather_label(code: int | None, rain: float | None = None, day: bool = True)
     return "SOL" if day else "LIMPO"
 
 
-def weather_now(weather: dict | None, now: datetime, lat: float | None, lon: float | None) -> dict | None:
+def uv_label(uv: float | None) -> str | None:
+    """WHO UV index bands: 0-2 BAIXO, 3-5 MOD, 6-7 ALTO, 8-10 M.ALTO, 11+ EXTR."""
+    if uv is None:
+        return None
+    uv = round(uv)
+    return next(lab for lim, lab in UV_LABELS if uv < lim)
+
+
+def _int(x):
+    return None if x is None else int(round(x))
+
+
+def weather_now(weather: dict | None, now: datetime, lat: float | None, lon: float | None,
+                tz: str | None = None) -> dict | None:
+    """Current hour: temperature, today's min/max, humidity, UV and sky label."""
     hourly = (weather or {}).get("hourly") or {}
     if not hourly:
         return None
     t = max((ts for ts in hourly if ts <= now.timestamp()), default=min(hourly))
     w = hourly[t]
-    if w.get("temp") is None and w.get("code") is None:
+    if all(w.get(k) is None for k in ("temp", "code", "rh", "uv")):
         return None
     st = sun.sun_times(now.astimezone(timezone.utc).date(), lat, lon) if lat is not None and lon is not None else None
     day = st is None or st[0] <= now.astimezone(timezone.utc) <= st[1]
-    return {"temp": None if w.get("temp") is None else int(round(w["temp"])),
-            "wx": weather_label(w.get("code"), None, day),
-            "code": None if w.get("code") is None else int(w["code"])}
+    today = now.astimezone(ZoneInfo(tz)).date().isoformat() if tz else None
+    d = next((x for x in (weather or {}).get("daily") or [] if x["date"] == today), {})
+    out = {"temp_c": _int(w.get("temp")), "temp_min_c": _int(d.get("tmin")), "temp_max_c": _int(d.get("tmax")),
+           "humidity_pct": _int(w.get("rh")), "uv_index": _int(w.get("uv")), "uv_label": uv_label(w.get("uv")),
+           "condition": weather_label(w.get("code"), None, day)}
+    if tz and lat is not None and lon is not None:  # local sunrise/sunset for the weather screen
+        zone = ZoneInfo(tz)
+        st = sun.sun_times(now.astimezone(zone).date(), lat, lon)
+        if st:
+            out["sunrise"], out["sunset"] = (f"{t.astimezone(zone):%H:%M}" for t in st)
+    return out
 
 
 def _round(x, nd=1):
@@ -485,12 +508,12 @@ def daily_forecast(hours: list[dict], weather: dict | None, tz: str, today: date
         hs = by_day.get(d) or []
         light = [h for h in hs if is_daylight_hour(h["ts"], zone, lat, lon)] or hs
         top = max(light, key=lambda h: (h["score"], -h["ts"])) if light else None
-        tmin, tmax = w.get("tmin"), w.get("tmax")
         out.append({
-            "date": f"{d:%d/%m}", "dow": DOW_PT[d.weekday()],
-            "temp": f"{round(tmin)}/{round(tmax)}°" if tmin is not None and tmax is not None else None,
-            "wx": weather_label(w.get("code"), w.get("rain")),
-            "rain": None if w.get("rain") is None else int(round(w["rain"])),
+            "date": f"{d:%d/%m}",  # entry i is today + i: the weekday is derivable
+            "temp_min": _int(w.get("tmin")), "temp_max": _int(w.get("tmax")),
+            "precip_prob": _int(w.get("rain")),
+            "condition": weather_label(w.get("code"), w.get("rain")),
+            "uv_max": _int(w.get("uv_max")), "humidity_pct": _int(w.get("rh")),
             "surf_max": _round(max(h["surf_max"] for h in light)) if light else None,
             "period": None if not top or top["period"] is None else int(round(top["period"])),
             "swell_card": model.cardinal(top["swell_dir"]) if top else None,
@@ -560,6 +583,23 @@ def swell_alert(hours: list[dict], tz: str, now: datetime,
     }
 
 
+def next_24h(blocks: list[dict], weather: dict | None, tz: str, now: datetime) -> dict:
+    """Compact series for the 24 h chart: 8 blocks of 3 h from the current block
+    (max break height, score) + hourly temperature from the same start."""
+    t0 = int(model.block_start(now.astimezone(ZoneInfo(tz))).timestamp())
+    bs = [b for b in sorted(blocks, key=lambda b: b["ts"]) if b["ts"] >= t0][:8]
+    hourly = (weather or {}).get("hourly") or {}
+    return {"t0": t0, "h": [_round(b["h_max"]) for b in bs], "score": [b["score"] for b in bs],
+            "temp": [_int((hourly.get(t0 + k * 3600) or {}).get("temp")) for k in range(24)] if hourly else []}
+
+
+def tide_24h(series: list, now: datetime) -> dict:
+    """Hourly tide heights for the next 24 h (25 points from the current hour), in cm."""
+    t0 = int(now.timestamp()) // 3600 * 3600
+    return {"t0": t0, "h_cm": [_int(None if (h := tide_at(t0 + k * 3600, series)) is None else h * 100)
+                               for k in range(25)]}
+
+
 def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | None = None) -> dict:
     """Full pipeline over a provider result -> blocks, best windows, current tide trend.
 
@@ -570,14 +610,17 @@ def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | 
     hours = [evaluate_hour(h, prof, series) for h in raw]
     today = now.astimezone(ZoneInfo(tz)).date()
     trend_now = tide_trend(now.timestamp(), series)
+    blocks = blocks_from_hours(hours, tz, prof.facing, prof.lat, prof.lon)
     return {
         "hours": hours,
-        "blocks": blocks_from_hours(hours, tz, prof.facing, prof.lat, prof.lon),
+        "blocks": blocks,
         "best_window_today": best_window(hours, today, tz, now.timestamp(), prof.lat, prof.lon),
         "best_window_tomorrow": best_window(hours, today + timedelta(days=1), tz, None, prof.lat, prof.lon),
         "tide_trend": TREND_PT.get(trend_now) if trend_now else None,
         "live_wind_used": live_used,
-        "weather_now": weather_now(res.get("weather"), now, prof.lat, prof.lon),
+        "weather_now": weather_now(res.get("weather"), now, prof.lat, prof.lon, tz),
+        "next24": next_24h(blocks, res.get("weather"), tz, now),
+        "tide_24h": tide_24h(series, now),
         "daily_forecast": daily_forecast(hours, res.get("weather"), tz, today, prof.lat, prof.lon),
         "swell_alert": swell_alert(hours, tz, now, prof.lat, prof.lon),
     }

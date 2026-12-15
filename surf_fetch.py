@@ -206,9 +206,11 @@ def run_spot(cfg: dict, args) -> int:
              "weather_now": q["weather_now"],
              "swell_alert": q["swell_alert"],
              "daily_forecast": q["daily_forecast"],
+             "next24": q["next24"],
+             "tide_24h": q["tide_24h"],
              **(res.get("extra") or {})}
     if errors:
-        extra["fallback"] = "; ".join(errors)[:120]
+        extra["fallback"] = "; ".join(errors)[:80]
     if q["live_wind_used"]:
         extra["metar_age_min"] = live["age_min"]
     fc = model.build_output(spot=cfg["name"], source=res["source"], blocks=q["blocks"],
@@ -222,8 +224,9 @@ def run_spot(cfg: dict, args) -> int:
     if args.render:
         from surf import render
         w, h = (int(v) for v in args.size.lower().split("x"))
-        for p in render.save_all(render.render(fc, w, h), out.parent):
-            print(f"wrote {p} ({p.stat().st_size} bytes)", file=sys.stderr)
+        for stem, img in render.frames(fc, w, h).items():  # wide: forecast + forecast_14d
+            for p in render.save_all(img, out.parent, stem):
+                print(f"wrote {p} ({p.stat().st_size} bytes)", file=sys.stderr)
     if args.show:
         print(json.dumps(fc, ensure_ascii=False, indent=2))
     return 0

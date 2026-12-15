@@ -3,16 +3,17 @@
 Coletor leve de previsão de ondas para um display **e-paper controlado por ESP32**,
 hoje o **CrowPanel 5.79" (792x272, ESP32-S3)**.
 Ele roda no GitHub Actions (sem servidor próprio), cruza vários modelos e fontes, calcula
-a qualidade do surf, publica um `forecast.json` de ~4 KB por pico (4 blocos de 3 h,
-marés, clima, alerta de swell e panorama de 14 dias) e já gera o frame 1-bit pronto para
-a tela.
+a qualidade do surf, publica um `forecast.json` de ~5 KB por pico (4 blocos de 3 h,
+marés, clima com umidade e UV, alerta de swell, panorama de 14 dias e as séries de 24 h dos
+gráficos) e já gera **três telas** 1-bit prontas para o display: **Surf hoje**,
+**Surf 14 dias** e **Tempo**.
 
 ```
 GitHub Actions (1h de dia / 3h de madrugada)
   └─> surf_fetch.py --all --provider openmeteo --render --size 792x272
         Open-Meteo MFWAM+WW3 / ECMWF+GFS ────┐
         METAR SBST (vento ao vivo, ≤90 min) ─┼─> quality ─> output/<pico>/forecast.json (~4 KB)
-        Maré harmônica Santos (FEMAR) ───────┤                              forecast.bin  (26 928 B)
+        Maré harmônica Santos (FEMAR) ───────┤                              forecast.bin, forecast_14d.bin, weather.bin (26 928 B cada)
         (Surfline só manual, via CLI) ·······┘                              forecast.png/.bmp
   └─> status.json + history/forecasts_AAAA-MM.jsonl
   └─> GitHub Pages ──HTTP──> ESP32 (deep sleep)
@@ -120,9 +121,12 @@ módulo para calibrar sem mexer na lógica.
    estiverem a até 1 ponto dela, com no máximo 4 h. Diagnóstico gerado a partir da hora
    de pico, ex.: `Swell SSE 8s • Lateral 2kt • Maré enchendo`.
 8. **Panorama de 14 dias (`daily_forecast`):** uma entrada por dia, a partir de hoje.
-   - **Clima:** temperatura mín/máx, condição e probabilidade de chuva, vindos do resumo
-     diário do Open-Meteo (ECMWF 60% / GFS 40%; o código de tempo vem do ECMWF, porque
-     código não se tira média).
+   - **Clima:** temperatura mín/máx, condição, probabilidade de chuva, UV máximo e umidade
+     média, do resumo diário do Open-Meteo (ECMWF 60% / GFS 40%). O código de tempo vem
+     do ECMWF, porque código não se tira média. O **UV vem só do GFS**, porque o
+     `ecmwf_ifs025` devolve nulos em Santos (12/2026).
+   - **UV (`uv_label`):** faixas da OMS: 0–2 `BAIXO`, 3–5 `MOD`, 6–7 `ALTO`,
+     8–10 `M.ALTO`, 11+ `EXTR`.
    - **Onda:** do dia, só horas com luz. `surf_max` é a maior altura efetiva; `period`,
      `swell_card` e `best_score` vêm da hora de maior nota.
    - **Rótulo do tempo:** `SOL`, `NUBL` ou `CHUVA` (`LIMPO` no lugar de `SOL` à noite,
@@ -150,48 +154,71 @@ módulo para calibrar sem mexer na lógica.
      partir de 4 dias, `BAIXA` a partir de 7.
    - Sem evento no horizonte, `swell_alert` vem `null`.
 
-## Formato do `forecast.json` (schema `v: 4`, ~4 KB, limite testado < 5 KB)
+## Formato do `forecast.json` (schema `v: 5`, ~4,9 KB, limite testado < 5,5 KB)
 
 ```json
 {
-  "v": 4, "spot": "Morro do Maluf", "source": "open-meteo",
-  "updated": "2026-12-14T20:39:02-03:00", "updated_ts": 1797291542, "tz": "America/Sao_Paulo",
+  "v": 5, "spot": "Morro do Maluf", "source": "open-meteo",
+  "updated": "2026-12-15T07:40:00-03:00", "updated_ts": 1797331200, "tz": "America/Sao_Paulo",
   "blocks": [
-    {"time": "18:00", "ts": 1797282000, "h_min": 0.4, "h_max": 0.7, "period": 7,
-     "swell_dir": 160, "swell_card": "SSE", "wind_kt": 2, "gust_kt": 6, "wind_dir": 95,
-     "wind_type": "Cross-shore", "energy_kj": 1.1, "power_label": "FRACA", "cleanliness": 88,
-     "tide_trend": "VAZANDO", "score": 4.4, "rating": "REGULAR", "confidence": "MEDIA",
+    {"time": "06:00", "ts": 1797325200, "h_min": 0.4, "h_max": 0.7, "period": 7,
+     "swell_dir": 160, "swell_card": "SSE", "wind_kt": 3, "gust_kt": 6, "wind_dir": 95,
+     "wind_type": "Cross-shore", "energy_kj": 1.0, "power_label": "FRACA", "cleanliness": 86,
+     "tide_trend": "VAZANDO", "score": 3.9, "rating": "RUIM", "confidence": "MEDIA",
      "is_best_slot": true, "live": true}
   ],
-  "tides": [ {"time": "00:51", "ts": 1797306684, "type": "SECA", "h": 0.28} ],
+  "tides": [ {"time": "12:59", "ts": 1797353940, "type": "SECA", "h": 0.68} ],
   "confidence": "MEDIA",
   "wind_source": "METAR_SBST",
   "models_used": ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"],
   "tide_source": "HARM_SANTOS",
   "tide_trend": "VAZANDO",
-  "best_window_today": null,
-  "best_window_tomorrow": {"window": "11h-15h", "start": 1797343200, "end": 1797357600,
-                           "score": 4.3, "rating": "REGULAR", "why": "Swell SSE 8s • Maral 4kt • Maré vazando"},
-  "weather_now": {"temp": 27, "wx": "NUBL", "code": 3},
-  "swell_alert": {"date_label": "Qui 18/12", "days_away": 4, "ts": 1797615000, "active": false,
+  "best_window_today": {"window": "11h-15h", "start": 1797343200, "end": 1797357600,
+                        "score": 4.3, "rating": "REGULAR", "why": "Swell SSE 8s • Maral 3kt • Maré vazando"},
+  "best_window_tomorrow": {"window": "05h-09h", "...": "..."},
+  "weather_now": {"temp_c": 27, "temp_min_c": 26, "temp_max_c": 33, "humidity_pct": 86,
+                  "uv_index": 1, "uv_label": "BAIXO", "condition": "NUBL",
+                  "sunrise": "05:11", "sunset": "18:48"},
+  "swell_alert": {"date_label": "Qui 18/12", "days_away": 3, "ts": 1797615000, "active": false,
                   "h_min": 1.2, "h_max": 1.7, "period": 13, "direction_cardinal": "S",
                   "score": 6.8, "rating": "BOM", "confidence": "MEDIA",
                   "summary": "Qui 18/12 • 1.2-1.7m 13s S (BOM)"},
   "daily_forecast": [
-    {"date": "15/12", "dow": "Ter", "temp": "26/33°", "wx": "CHUVA", "rain": 87,
-     "surf_max": 0.7, "period": 8, "swell_card": "SSE", "best_score": 4.4, "storm": true}
+    {"date": "15/12", "temp_min": 26, "temp_max": 33, "precip_prob": 87, "condition": "CHUVA",
+     "uv_max": 8, "humidity_pct": 87, "surf_max": 0.7, "period": 8, "swell_card": "SSE",
+     "best_score": 4.4, "storm": true}
   ],
+  "next24": {"t0": 1797325200, "h": [0.7, 0.6, 0.6, 0.6, 0.4, 0.6, 0.6, 0.6],
+             "score": [3.9, 4.2, 4.3, 3.0, 2.5, 4.1, 4.2, 3.1], "temp": [26, 27, 29, "... 24 valores"]},
+  "tide_24h": {"t0": 1797328800, "h_cm": [117, 112, 102, "... 25 valores"]},
   "metar_age_min": 12,
   "fallback": "surfline: GET ... -> HTTP 403 (Cloudflare/WAF block)"
 }
 ```
 
-- **Novo no v4:**
-  - `weather_now`: temperatura e condição da hora atual.
+- **Novo no v5** (as telas desenham só a partir deste JSON):
+  - `weather_now` passou a ter `temp_c`, `temp_min_c`/`temp_max_c` (a faixa de hoje),
+    `humidity_pct`, `uv_index`, `uv_label`, `condition` e `sunrise`/`sunset` (hora
+    local, calculados em `surf/sun.py` com a lat/lon do pico). Substitui
+    `temp`/`wx`/`code` do v4.
+  - `daily_forecast` passou a ter `temp_min`, `temp_max`, `precip_prob`, `condition`,
+    `uv_max` e `humidity_pct`. Substitui `temp`/`wx`/`rain` do v4.
+  - O campo `dow` saiu do `daily_forecast` porque dá para calcular: a entrada *i* é o dia
+    de `updated` + *i*.
+  - `next24`: série compacta do gráfico de 24 h. São 8 blocos de 3 h a partir do bloco
+    atual (`h` = altura máxima, `score`), mais a temperatura hora a hora (`temp`, 24
+    valores).
+  - `tide_24h`: maré harmônica hora a hora nas próximas 24 h, em **cm inteiros** (25
+    pontos a partir da hora cheia).
+  - `is_best_slot` agora **só aparece quando é `true`**, como o `live`.
+  - `fallback` vem truncado em 80 caracteres.
+  - Os três últimos itens existem para o JSON caber em 5,5 KB mesmo no pior caso
+    (alerta + LIVE + fallback).
+  - O vento diário é baixado, mas fica fora do JSON.
+- **v4:**
   - `swell_alert`: o próximo evento de swell, ou `null`.
   - `daily_forecast`: 14 entradas, a primeira é hoje. Nos dias sem modelo de onda,
     `surf_max`, `period`, `swell_card` e `best_score` vêm `null`.
-  - O vento diário é baixado, mas fica fora do JSON para caber no orçamento de 5 KB.
 
 - `blocks`: 4 blocos de 3 h a partir do bloco corrente (00/03/06/... no horário local).
   `h_min`/`h_max` são a altura **efetiva na arrebentação**.
@@ -331,8 +358,9 @@ resoluções.
 
 - O ESP32 não precisa de fontes, layout nem lógica de desenho: menos flash, menos RAM e
   firmware mais simples. Mudar o visual vira só um commit no Python.
-- O `forecast.bin` é o framebuffer cru (1 bit/pixel, MSB primeiro, **bit 1 = preto**).
-  Em **792x272 são exatamente 26 928 bytes** (99 bytes por linha), sem decodificar
+- O `forecast.bin` (tela Hoje) e o `forecast_14d.bin` (tela 14 dias) são framebuffers
+  crus (1 bit/pixel, MSB primeiro, **bit 1 = preto**).
+  Em **792x272 são exatamente 26 928 bytes cada** (99 bytes por linha), sem decodificar
   PNG/zlib no ESP32: `display.drawBitmap(0, 0, buf, 792, 272, GxEPD_BLACK);` (GxEPD2).
   Se o driver do painel tratar a tela como duas metades de 396 px, o corte cai no meio
   de um byte (396/8 = 49,5), e o firmware precisa deslocar os bits da metade direita.
@@ -341,30 +369,82 @@ resoluções.
   desenhar um overlay de "dados atrasados" ou para um modo de layout no firmware.
 
 Há dois layouts, escolhidos pela proporção do frame:
-- **panorâmico**, para largura/altura ≥ 2.6 (o padrão 792x272);
-- **clássico**, para os demais tamanhos (400x300, 800x480, 296x128).
+- **panorâmico**, para largura/altura ≥ 2.6 (o padrão 792x272): gera **três telas**,
+  `forecast.*` (surf hoje), `forecast_14d.*` (surf 14 dias) e `weather.*` (tempo);
+- **clássico**, para os demais tamanhos (400x300, 800x480, 296x128): gera uma tela só,
+  `forecast.*`.
 
-**Layout panorâmico 792x272**, de cima para baixo:
-1. **Cabeçalho (0–36 px):**
-   - nome do pico, dia, hora da coleta e fonte (`OM`/`SL`);
-   - ícone do tempo com temperatura e condição atuais (ex.: `27°C NUBL`);
-   - `CONF ●●○`;
-   - à direita, numa caixa preta, a estrela com o **melhor horário** (hoje ou amanhã) e o
-     diagnóstico.
-2. **Faixa de alerta (38–60 px), sempre presente:**
-   - **Com alerta:** faixa preta com triângulo de aviso, por exemplo
-     `ALERTA SWELL: Qui 18/12 (em 4d) • 1.2-1.7m 13s S • BOM`, e a confiança à direita.
-     O prazo pode aparecer também como `(hoje)`, `(amanhã)` ou `(agora)`.
-   - **Sem alerta:** faixa com contorno e o texto `SEM ALERTA DE SWELL NOS PRÓXIMOS DIAS`,
-     seguido do melhor horário de amanhã. Se o cabeçalho já mostra amanhã (à noite),
-     a faixa aponta o melhor dia dos próximos 7.
-3. **Blocos (62–204 px):** os 4 blocos de 3 h, com o mesmo conteúdo do clássico (ver
-   abaixo).
-4. **Marés (206–224 px):** tendência atual e as próximas 4 viradas numa linha.
-5. **Grade de 14 dias (226–272 px):** uma coluna de ~56 px por dia, com dia da semana e
-   dia do mês, ícone do tempo e máxima, e `altura·nota` da melhor hora do dia (`--` sem
-   modelo de onda). O dia do alerta aparece invertido. Os ícones são sol, lua, nuvem,
-   chuva e trovoada, desenhados como polígonos, sem depender de glifos da fonte.
+As telas panorâmicas não usam caixas fechadas nem grades de tabela: só espaço em branco,
+hierarquia tipográfica e linhas finas de eixo nos gráficos. Os títulos dos gráficos ficam
+na vertical, numa calha à esquerda, para nunca colidir com rótulos. Os ícones (sol, lua,
+nuvem, chuva, trovoada, aviso, estrela) são desenhados como polígonos, sem depender de
+glifos da fonte.
+
+Cada tela tem um assunto só: as telas de surf não repetem dados de tempo, e a de tempo
+não mostra onda nem maré.
+
+**Tela 1: Surf hoje e 24 h (`forecast.bin`), 792x272:**
+1. **Cabeçalho:**
+   - nome do pico, dia e hora da coleta, fonte, a **temperatura atual discreta**
+     (`27°C`) e `CONF ●●○`;
+   - à direita, uma pílula:
+     - **com alerta:** pílula preta com o alerta de swell;
+     - **sem alerta:** pílula contornada com o melhor horário de amanhã. Se o box já
+       mostra amanhã, vira o melhor dia dos próximos 7.
+2. **Coluna esquerda:**
+   - **Agora:** bloco atual com a altura em fonte gigante, o selo de qualidade com
+     estrelas, a seta com direção e período (`SE 7s`) e o vento relativo em negrito
+     (`3kt LATERAL`) com `LIVE` quando vem do METAR;
+   - uma linha com energia, maré e rajada;
+   - o box preto do **melhor horário**.
+3. **Coluna direita:**
+   - **Barras de ondas (24 h):** 8 blocos de 3 h, com altura máxima em cima.
+     - Preenchimento pela nota: **sólido** a partir de 6.0 (BOM), **hachurado** de
+       4.0 a 6.0 (REGULAR) e **contornado** abaixo disso.
+     - Na hora, pílula preta nos blocos cobertos pela melhor janela.
+   - **Maré (24 h):**
+     - curva suave sobre a maré harmônica, com a área embaixo em **pontilhado de 25%**
+       (1 pixel preto a cada 4);
+     - círculo sólido em **agora**;
+     - rótulos `06:53 1.2m` nos picos e vales, com halo branco de 2 px para continuarem
+       legíveis sobre o pontilhado.
+   - Os rótulos de hora dos dois gráficos ficam 4 px mais acima, longe da borda
+     inferior.
+
+**Tela 2: Surf 14 dias e alerta de swell (`forecast_14d.bin`), 792x272:**
+1. **Cabeçalho:** nome do pico, `SURF 14 DIAS` com a hora da coleta e a legenda
+   (■ BOM+, ▨ REGULAR, □ FRACO), desenhada como amostras e não como glifos.
+2. **Faixa de alerta de swell** em toda a largura:
+   - preta com aviso, data, prazo, ondulação, rating e confiança;
+   - ou contornada, com `SEM ALERTA DE SWELL NOS PRÓXIMOS 14 DIAS`.
+3. **Gráfico de barras ocupando a tela:** uma barra por dia com o `surf_max`.
+   - Preenchimento como na tela 1 (sólido, hachurado ou contornado).
+   - **Em cima de cada barra:** a nota do dia e, acima dela, direção e período
+     (`SSE 8s`).
+   - **Embaixo:** dia da semana, dia do mês e a altura (`1.2m`).
+   - **Dia do alerta:** barra sólida, triângulo de aviso e data invertida.
+   - **Eixo Y:** marcas de 0.5 m; o gráfico começa 5 px mais à direita, para o rótulo
+     `1m` não ser cortado.
+
+**Tela 3: Tempo (`weather.bin`), 792x272**, só meteorologia local, sem onda nem maré:
+1. **Esquerda (agora):**
+   - ícone grande da condição e temperatura atual em destaque;
+   - `mín / máx` do dia;
+   - `Umidade %`;
+   - `UV n RÓTULO`;
+   - vento atual (`Vento 3kt OSO`, com `(medido)` quando vem do METAR);
+   - **nascer e pôr do sol** (`☀▲ 05:11`, `☀▼ 18:48`).
+2. **Direita, em cima:** curva de temperatura das próximas 24 h, com a área em
+   pontilhado de 25%, máxima e mínima marcadas e horas a cada 3 h.
+3. **Direita, embaixo (14 dias):**
+   - dia da semana e dia do mês em duas linhas;
+   - curvas da **máxima** (cheia) e da **mínima** (tracejada) com os valores;
+   - ícone do tempo, chance de chuva (`%`) e `UV` máximo por dia.
+
+Clima de Santos e Guarujá é praticamente o mesmo, mas a tela de tempo é gerada **por
+pico**. Assim a estrutura fica uniforme (`<pico>/forecast.bin`, `<pico>/forecast_14d.bin`,
+`<pico>/weather.bin`), e o nascer/pôr do sol usa a lat/lon de cada um: a diferença é de
+~1 min.
 
 **Layout clássico**, de cima para baixo:
 1. Nome do pico, confiança geral (`CONF ●●○`: 3 bolinhas = ALTA, 2 = MEDIA, 1 = BAIXA),
@@ -382,11 +462,12 @@ Resoluções testadas:
 - 400x300 (4.2") e 800x480 (7.5"), no layout clássico;
 - 296x128 (2.9"): ainda renderiza, mas fica ilegível com esse volume de informação.
 
-A regressão visual (`tests/test_render_regression.py`) cobre seis casos:
-- 792x272 com dados reais de 14 dias;
-- 792x272 com alerta e LIVE;
-- 792x272 sem dados de clima;
-- três casos do layout clássico, cujos hashes não mudaram com o panorâmico.
+A regressão visual (`tests/test_render_regression.py`) cobre quinze casos:
+- as **três telas** 792x272 em três cenários:
+  - dados reais de 14 dias;
+  - alerta com LIVE;
+  - sem dados de clima (fixtures antigas de 3 dias);
+- os três casos do layout clássico, cujos hashes não mudaram com o redesenho.
 
 ## Publicação automática: GitHub Actions + GitHub Pages
 
@@ -512,9 +593,11 @@ dá para medir o erro do motor por pico e ajustar `directional_attenuation`,
 ### URLs publicadas
 ```
 https://<usuario>.github.io/<repo>/                              página de visualização
-https://<usuario>.github.io/<repo>/<pico>/forecast.json          dados (schema v4, ~4 KB)
-https://<usuario>.github.io/<repo>/<pico>/forecast.bin           framebuffer 792x272 1bpp (26 928 bytes)
-https://<usuario>.github.io/<repo>/<pico>/forecast.png | .bmp    imagem do frame
+https://<usuario>.github.io/<repo>/<pico>/forecast.json          dados (schema v5, ~5 KB)
+https://<usuario>.github.io/<repo>/<pico>/forecast.bin           tela Hoje, 792x272 1bpp (26 928 bytes)
+https://<usuario>.github.io/<repo>/<pico>/forecast_14d.bin       tela surf 14 dias, 792x272 1bpp (26 928 bytes)
+https://<usuario>.github.io/<repo>/<pico>/weather.bin            tela tempo, 792x272 1bpp (26 928 bytes)
+https://<usuario>.github.io/<repo>/<pico>/{forecast,forecast_14d,weather}.png|.bmp  imagens das telas
 https://<usuario>.github.io/<repo>/status.json                    saúde da coleta
 https://<usuario>.github.io/<repo>/history/index.json             meses disponíveis + colunas
 https://<usuario>.github.io/<repo>/history/forecasts_AAAA-MM.jsonl histórico do mês
@@ -525,9 +608,16 @@ ESP32 que acorda de hora em hora.
 
 ## Próxima etapa: ESP32 (CrowPanel 5.79", ESP32-S3)
 1. Acorda do deep sleep, conecta no Wi-Fi e sincroniza NTP.
-2. `GET .../<pico>/forecast.bin` (26 928 bytes, cabe folgado na RAM interna; a PSRAM de
-   8 MB nem é necessária) e `forecast.json` (~4 KB). Dá para alternar entre picos a cada
-   ciclo ou por botão.
+2. Baixa a tela que vai mostrar, junto com o `forecast.json` (~5 KB):
+   - `GET .../<pico>/forecast.bin` (surf hoje);
+   - `forecast_14d.bin` (surf 14 dias);
+   - `weather.bin` (tempo).
+
+   Cada tela tem 26 928 bytes e cabe folgada na RAM interna; a PSRAM de 8 MB nem é
+   necessária.
+   - Dá para alternar as telas por botão ou a cada ciclo (por exemplo, surf hoje de dia
+     e 14 dias ou tempo à noite).
+   - Dá para alternar entre picos do mesmo jeito.
 3. Se `now - updated_ts > 3 h`, desenha um aviso de "dados atrasados" (com coleta
    horária, 3 h já indica falha repetida).
 4. Envia o buffer para o display, faz hibernate do painel e volta a dormir, por 1 h de
@@ -547,7 +637,8 @@ surf/quality.py      motor de qualidade: altura efetiva, energia, limpeza, nota,
 surf/tides.py        maré harmônica de Santos (Torre Grande/FEMAR) + barômetro inverso
 surf/metar.py        vento real SBST com trava de frescor
 surf/sun.py          nascer/pôr do sol por lat/lon (janela diurna dos melhores horários)
-surf/render.py       frame 1-bit PNG/BMP/BIN (Pillow): panorâmico 792x272 + clássico
+surf/render.py       telas 1-bit PNG/BMP/BIN (Pillow): surf hoje, surf 14 dias e tempo em 792x272;
+                     clássico nos demais tamanhos
 scripts/build_index.py  index.html de visualização para o Pages (com linha de status)
 scripts/pages.py     restore do site anterior + histórico JSONL + status.json
 fonts/               DejaVu Sans embarcada (frame idêntico em qualquer máquina)

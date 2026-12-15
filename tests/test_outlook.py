@@ -20,21 +20,34 @@ def test_weather_label(code, rain, day, label):
 
 
 def test_weather_now_day_and_night():
-    w = {"hourly": {int(NOW14.timestamp()) // 3600 * 3600: {"temp": 26.6, "code": 1}}}
+    t = int(NOW14.timestamp()) // 3600 * 3600
+    w = {"hourly": {t: {"temp": 26.6, "code": 1, "rh": 78.4, "uv": 8.6}},
+         "daily": [{"date": "2026-12-15", "tmin": 21.4, "tmax": 30.2}]}
     lat, lon = SPOTS["morro-do-maluf"]["lat"], SPOTS["morro-do-maluf"]["lon"]
-    assert Q.weather_now(w, NOW14, lat, lon) == {"temp": 27, "wx": "SOL", "code": 1}
+    assert Q.weather_now(w, NOW14, lat, lon, TZ) == {
+        "temp_c": 27, "temp_min_c": 21, "temp_max_c": 30, "humidity_pct": 78,
+        "uv_index": 9, "uv_label": "M.ALTO", "condition": "SOL", "sunrise": "05:11", "sunset": "18:48"}
     night = NOW14.replace(hour=23)
-    w = {"hourly": {int(night.timestamp()) // 3600 * 3600: {"temp": 24.0, "code": 0}}}
-    assert Q.weather_now(w, night, lat, lon)["wx"] == "LIMPO"
+    w = {"hourly": {int(night.timestamp()) // 3600 * 3600: {"temp": 24.0, "code": 0, "rh": 90, "uv": 0}}}
+    n = Q.weather_now(w, night, lat, lon, TZ)
+    assert n["condition"] == "LIMPO" and n["uv_label"] == "BAIXO" and n["temp_min_c"] is None
     assert Q.weather_now(None, NOW14, lat, lon) is None
+
+
+@pytest.mark.parametrize("uv,label", [(0, "BAIXO"), (2.4, "BAIXO"), (2.6, "MOD"), (5, "MOD"), (6, "ALTO"),
+                                      (7.4, "ALTO"), (8, "M.ALTO"), (10.4, "M.ALTO"), (11, "EXTR"),
+                                      (14, "EXTR"), (None, None)])
+def test_uv_label_who_bands(uv, label):
+    assert Q.uv_label(uv) == label
 
 
 def test_daily_forecast_real_14_days():
     fc = forecast("morro-do-maluf", days14=True)
     days = fc["daily_forecast"]
-    assert len(days) == 14 and [d["dow"] for d in days[:3]] == ["Ter", "Qua", "Qui"]
+    assert len(days) == 14 and [d["date"] for d in days[:3]] == ["15/12", "16/12", "17/12"]
     d = days[2]
-    assert d["date"] == "17/12" and d["temp"] == "23/25°" and d["wx"] == "CHUVA" and d["rain"] == 95
+    assert (d["temp_min"], d["temp_max"], d["condition"], d["precip_prob"]) == (23, 25, "CHUVA", 95)
+    assert d["uv_max"] == 1 and d["humidity_pct"] == 96  # cold-front day: overcast, humid
     assert d["surf_max"] == 1.2 and d["period"] == 6 and d["best_score"] == 4.7
     assert all(e["surf_max"] is not None for e in days)  # GFS-Wave reaches day 14 here
 
@@ -50,7 +63,7 @@ def test_daily_forecast_nulls_beyond_wave_horizon():
     assert all(d["surf_max"] is not None for d in days[:10])
     for d in days[10:]:
         assert d["surf_max"] is None and d["best_score"] is None and d["period"] is None
-        assert d["temp"] and d["wx"]  # weather still known
+        assert d["temp_max"] and d["condition"] and d["uv_max"] is not None  # weather still known
 
 
 def test_real_data_has_no_alert_frontal_wind_sea_is_not_swell():

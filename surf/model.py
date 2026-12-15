@@ -15,7 +15,7 @@ import math
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 BEST_SLOT_MIN_SCORE = 4.0  # only highlight a block that is at least REGULAR
 # ...and only a block with daylight (block["daylight"], from quality.py): a night run
 # must not highlight 03h. Blocks without the flag (older callers) count as daylight.
@@ -156,7 +156,6 @@ def build_output(*, spot: str, source: str, blocks: list[dict], tides: list[dict
             "score": _r(b.get("score")),
             "rating": b.get("rating"),
             "confidence": b.get("confidence"),
-            "is_best_slot": False,
         })
         lit.append(b.get("daylight", True))
         if b.get("live"):
@@ -166,7 +165,8 @@ def build_output(*, spot: str, source: str, blocks: list[dict], tides: list[dict
     scored = [b for b, day in zip(out_blocks, lit) if b["score"] is not None and day]
     if scored:
         top = max(scored, key=lambda b: (b["score"], -b["ts"]))
-        top["is_best_slot"] = top["score"] >= BEST_SLOT_MIN_SCORE
+        if top["score"] >= BEST_SLOT_MIN_SCORE:
+            top["is_best_slot"] = True  # only present when true (like "live"): saves bytes
 
     out_tides = []
     for t in sorted(tides, key=lambda t: t["ts"]):

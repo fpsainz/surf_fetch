@@ -29,9 +29,16 @@ CASES = {
     "quebra-mar_400x300": ("quebra-mar", (400, 300), None),
     "morro-do-maluf_800x480": ("morro-do-maluf", (800, 480), None),
     "morro-do-maluf_400x300_live": ("morro-do-maluf", (400, 300), "live"),
+    # panoramic: both screens (main "forecast", extended "forecast_14d") per scenario
     "morro-do-maluf_792x272": ("morro-do-maluf", (792, 272), "14d"),
+    "morro-do-maluf_792x272_14d": ("morro-do-maluf", (792, 272), "14d+screen14"),
     "quebra-mar_792x272_alert_live": ("quebra-mar", (792, 272), "14d+alert+live"),
+    "quebra-mar_792x272_alert_14d": ("quebra-mar", (792, 272), "14d+alert+screen14"),
     "quebra-mar_792x272_no_weather": ("quebra-mar", (792, 272), None),
+    "quebra-mar_792x272_no_weather_14d": ("quebra-mar", (792, 272), "screen14"),
+    "morro-do-maluf_792x272_weather": ("morro-do-maluf", (792, 272), "14d+weather"),
+    "quebra-mar_792x272_weather_live": ("quebra-mar", (792, 272), "14d+live+weather"),
+    "quebra-mar_792x272_no_weather_weather": ("quebra-mar", (792, 272), "weather"),
 }
 ALERT = {"date_label": "Sex 18/12", "days_away": 3, "ts": 1797615000, "active": False, "h_min": 1.2,
          "h_max": 1.7, "period": 13, "direction_cardinal": "S", "score": 6.8, "rating": "BOM",
@@ -53,6 +60,10 @@ def frame(spot, size, mutate):
         fc["confidence"] = "ALTA"
     if "alert" in mutate:
         fc["swell_alert"] = ALERT
+    if "screen14" in mutate:
+        return render.render_14d(fc, *size)
+    if "weather" in mutate:
+        return render.render_weather(fc, *size)
     return render.render(fc, *size)
 
 

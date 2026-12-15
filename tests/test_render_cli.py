@@ -15,34 +15,42 @@ def fc(request):
 
 def test_output_is_small_and_complete(fc):
     raw = json.dumps(fc, ensure_ascii=False, separators=(",", ":"))
-    assert len(raw.encode()) < 5000  # ESP32-S3 / ArduinoJson budget (v4 with 14 days)
-    assert fc["v"] == 4
+    assert len(raw.encode()) < 5500  # ESP32-S3 / ArduinoJson budget (v5)
+    assert fc["v"] == 5
     assert len(fc["blocks"]) == 4 and len(fc["tides"]) == 4
     assert fc["blocks"][0]["time"] == "15:00"
     for b in fc["blocks"]:
         for k in ("score", "rating", "energy_kj", "power_label", "cleanliness",
-                  "tide_trend", "is_best_slot", "gust_kt", "confidence"):
+                  "tide_trend", "gust_kt", "confidence"):
             assert k in b
         assert b["tide_trend"] in ("ENCHENDO", "VAZANDO", "PARADA")
     assert fc["tide_trend"] in ("ENCHENDO", "VAZANDO", "PARADA")
     assert "best_window_today" in fc and "best_window_tomorrow" in fc
-    for k in ("weather_now", "swell_alert", "daily_forecast"):
+    for k in ("weather_now", "swell_alert", "daily_forecast", "next24", "tide_24h"):
         assert k in fc
+    assert all(b.get("is_best_slot", True) is True for b in fc["blocks"])  # only present when true
 
 
 @pytest.mark.parametrize("spot", ["quebra-mar", "morro-do-maluf"])
-def test_v4_output_with_14_days_is_under_budget(spot):
+def test_v5_output_with_14_days_is_under_budget(spot):
     fc = forecast(spot, days14=True)
     raw = json.dumps(fc, ensure_ascii=False, separators=(",", ":")).encode()
-    assert len(raw) < 5000
+    assert len(raw) < 5500
     assert len(fc["daily_forecast"]) == 14 and fc["daily_forecast"][0]["date"] == "15/12"
-    assert fc["weather_now"] == {"temp": 27, "wx": "NUBL", "code": 3}
+    assert fc["weather_now"] == {"temp_c": 27, "temp_min_c": 26, "temp_max_c": 33, "humidity_pct": 86,
+                                 "uv_index": 1, "uv_label": "BAIXO", "condition": "NUBL",
+                                 # Quebra-Mar is ~0.1 deg further west: sunrise rounds 1 min later
+                                 "sunrise": "05:12" if spot == "quebra-mar" else "05:11", "sunset": "18:48"}
+    n = fc["next24"]
+    assert len(n["h"]) == len(n["score"]) == 8 and len(n["temp"]) == 24 and n["t0"] == fc["blocks"][0]["ts"]
+    assert len(fc["tide_24h"]["h_cm"]) == 25 and all(isinstance(v, int) for v in fc["tide_24h"]["h_cm"])
     worst = dict(fc, swell_alert={"date_label": "Qui 18/12", "days_away": 3, "ts": 1, "active": False,
                                   "h_min": 1.2, "h_max": 1.7, "period": 13, "direction_cardinal": "SSE",
                                   "score": 6.8, "rating": "CLÁSSICO", "confidence": "MEDIA",
                                   "summary": "Qui 18/12 • 1.2-1.7m 13s SSE (CLÁSSICO)"},
-                 fallback="x" * 120, metar_age_min=10)
-    assert len(json.dumps(worst, ensure_ascii=False, separators=(",", ":")).encode()) < 5000
+                 fallback="x" * 80, metar_age_min=10, wind_source="METAR_SBST")
+    worst["blocks"][0]["live"] = True
+    assert len(json.dumps(worst, ensure_ascii=False, separators=(",", ":")).encode()) < 5500
 
 
 def _lit(b, spot):
@@ -56,7 +64,7 @@ def _lit(b, spot):
 @pytest.mark.parametrize("spot", ["quebra-mar", "morro-do-maluf"])
 def test_is_best_slot_at_most_one_and_is_top_daylight_block(spot):
     fc = forecast(spot)
-    flagged = [b for b in fc["blocks"] if b["is_best_slot"]]
+    flagged = [b for b in fc["blocks"] if b.get("is_best_slot")]
     assert len(flagged) <= 1
     if flagged:
         assert _lit(flagged[0], spot)
@@ -67,7 +75,7 @@ def test_is_best_slot_at_most_one_and_is_top_daylight_block(spot):
 def test_best_slot_skips_night_blocks():
     # Maluf fixture: 00h scores 4.5 (night), 18h scores 4.3 (sun sets ~19h + twilight)
     fc = forecast("morro-do-maluf")
-    best = {b["time"]: b["is_best_slot"] for b in fc["blocks"]}
+    best = {b["time"]: b.get("is_best_slot", False) for b in fc["blocks"]}
     assert best == {"15:00": False, "18:00": True, "21:00": False, "00:00": False}
 
 
@@ -79,7 +87,7 @@ def test_night_run_never_highlights_03h():
     for spot in ("quebra-mar", "morro-do-maluf"):
         fc = forecast(spot, days14=True, now=datetime(2026, 12, 14, 23, 10, tzinfo=ZoneInfo("America/Sao_Paulo")))
         assert [b["time"] for b in fc["blocks"]] == ["21:00", "00:00", "03:00", "06:00"]
-        assert not any(b["is_best_slot"] for b in fc["blocks"][:3])
+        assert not any(b.get("is_best_slot") for b in fc["blocks"][:3])
 
 
 def test_night_run_highlights_nothing():
@@ -87,10 +95,10 @@ def test_night_run_highlights_nothing():
     blocks = [{"ts": 1797304800 + i * 10800, "score": s, "rating": "x", "daylight": False}
               for i, s in enumerate((6.0, 7.0, 5.0, 4.5))]  # 03h..12h flags forced dark
     out = model.build_output(spot="x", source="s", blocks=blocks, tides=[], tz="America/Sao_Paulo", now=NOW)
-    assert not any(b["is_best_slot"] for b in out["blocks"])
+    assert not any(b.get("is_best_slot") for b in out["blocks"])
     blocks[3]["daylight"] = True
     out = model.build_output(spot="x", source="s", blocks=blocks, tides=[], tz="America/Sao_Paulo", now=NOW)
-    assert [b["is_best_slot"] for b in out["blocks"]][-1] is True
+    assert [b.get("is_best_slot", False) for b in out["blocks"]][-1] is True
 
 
 def test_best_slot_threshold():
@@ -98,7 +106,7 @@ def test_best_slot_threshold():
     blocks = [{"ts": 1797271200 + i * 10800, "score": s, "rating": "x"} for i, s in enumerate((3.0, 3.9, 2.0, 1.0))]
     out = model.build_output(spot="x", source="s", blocks=blocks, tides=[], tz="America/Sao_Paulo",
                              now=NOW)
-    assert not any(b["is_best_slot"] for b in out["blocks"])  # nothing at least REGULAR
+    assert not any(b.get("is_best_slot") for b in out["blocks"])  # nothing at least REGULAR
 
 
 @pytest.mark.parametrize("w,h", [(400, 300), (800, 480), (296, 128)])
@@ -155,7 +163,9 @@ def run_cli(tmp_path, monkeypatch, live=None, args=()):
 def test_cli_falls_back_to_openmeteo(tmp_path, monkeypatch):
     fc = run_cli(tmp_path, monkeypatch, args=["--render"])
     assert fc["source"] == "open-meteo" and "403" in fc["fallback"]
-    assert (tmp_path / "forecast.bin").stat().st_size == 26928  # 792x272 default
+    assert (tmp_path / "forecast.bin").stat().st_size == 26928  # 792x272 default: main screen
+    assert (tmp_path / "forecast_14d.bin").stat().st_size == 26928  # ...and the 14-day screen
+    assert (tmp_path / "forecast_14d.png").exists()
 
 
 def test_cli_ensemble_fields_without_metar(tmp_path, monkeypatch):
@@ -165,7 +175,7 @@ def test_cli_ensemble_fields_without_metar(tmp_path, monkeypatch):
     assert fc["confidence"] in ("ALTA", "MEDIA", "BAIXA")
     assert fc["tide_source"] == "HARM_SANTOS"
     assert not any(b.get("live") for b in fc["blocks"]) and "metar_age_min" not in fc
-    assert len(json.dumps(fc, ensure_ascii=False, separators=(",", ":")).encode()) < 5000
+    assert len(json.dumps(fc, ensure_ascii=False, separators=(",", ":")).encode()) < 5500
 
 
 def test_cli_uses_fresh_metar(tmp_path, monkeypatch):
@@ -213,45 +223,104 @@ def test_cli_keeps_previous_file_when_all_fail(tmp_path, monkeypatch):
     assert out.read_text() == '{"old":true}'
 
 
-# ------------------------------------------------------------- panoramic
+# ------------------------------------------------------------- panoramic (v5)
 ALERT = {"date_label": "Qui 17/12", "days_away": 2, "ts": 1797530400, "active": False, "h_min": 1.2,
          "h_max": 1.7, "period": 13, "direction_cardinal": "S", "score": 6.8, "rating": "BOM",
          "confidence": "MEDIA", "summary": "Qui 17/12 • 1.2-1.7m 13s S (BOM)"}
 black = lambda im, box: im.crop(box).convert("L").histogram()[0]  # noqa: E731
 
 
-def test_wide_frame_is_crowpanel_size():
-    img = render.render(forecast("morro-do-maluf", days14=True))
-    assert img.size == (792, 272) and len(render.to_bin(img)) == 26928 == 792 * 272 // 8
+def test_wide_frames_are_three_crowpanel_screens():
+    fr = render.frames(forecast("morro-do-maluf", days14=True))
+    assert list(fr) == ["forecast", "forecast_14d", "weather"] == list(render.SCREENS)
+    for img in fr.values():
+        assert img.size == (792, 272) and len(render.to_bin(img)) == 26928 == 792 * 272 // 8
+    assert render.frames(forecast("quebra-mar"), 400, 300).keys() == {"forecast"}  # classic: one screen
 
 
 def test_layout_choice_by_aspect():
     fc = forecast("quebra-mar", days14=True)
     assert render.render(fc, 296, 128).tobytes() == render.render_classic(fc, 296, 128).tobytes()
+    assert render.render(fc).tobytes() == render.render_today(fc).tobytes()
     assert render.render(fc, 1584, 544).size == (1584, 544)  # panoramic, scaled
 
 
-def test_alert_band_and_alert_day_inverted():
+def test_alert_on_both_surf_screens_not_on_weather():
     fc = forecast("morro-do-maluf", days14=True)
-    plain = render.render(fc)
+    plain = render.frames(fc)
     fc["swell_alert"] = ALERT
-    alert = render.render(fc)
-    band = (0, 39, 792, 60)
-    assert black(alert, band) > black(plain, band) + 10000  # filled band
-    thu = (114, 228, 167, 271)  # 3rd column of the 14-day strip = 17/12
-    assert black(alert, thu) > black(plain, thu) + 1000
+    alert = render.frames(fc)
+    assert black(alert["forecast"], (370, 8, 780, 32)) > black(plain["forecast"], (370, 8, 780, 32)) + 4000
+    band = (10, 47, 782, 69)  # 14-day screen: full-width alert band under the header
+    assert black(alert["forecast_14d"], band) > black(plain["forecast_14d"], band) + 8000
+    thu = (39 + 2 * 53.4, 75, 39 + 3 * 53.4, 240)  # 3rd day (17/12): solid bar, warning, inverted date
+    assert black(alert["forecast_14d"], thu) > black(plain["forecast_14d"], thu) + 300
+    assert alert["weather"].tobytes() == plain["weather"].tobytes()  # weather screen has no surf
 
 
-def test_wide_without_weather_or_daily():
-    fc = forecast("quebra-mar")  # 3-day fixtures: no weather, short outlook
-    fc.pop("weather_now"); fc.pop("daily_forecast"); fc.pop("swell_alert")
-    assert render.render(fc).size == (792, 272)
-
-
-def test_no_alert_band_points_to_best_day_when_header_shows_tomorrow():
+def test_today_screen_keeps_only_discreet_temperature_and_shows_live():
     fc = forecast("morro-do-maluf", days14=True)
-    a = render.render(fc)
-    fc["best_window_today"] = None  # night run: header switches to AMANHÃ
-    b = render.render(fc)
-    band = (0, 39, 792, 60)
-    assert a.crop(band).tobytes() != b.crop(band).tobytes()
+    a = render.render_today(fc)
+    wn = fc.pop("weather_now")
+    b = render.render_today(fc)
+    assert a.crop((0, 44, 792, 272)).tobytes() == b.crop((0, 44, 792, 272)).tobytes()  # body: no weather
+    assert a.crop((0, 30, 360, 46)).tobytes() != b.crop((0, 30, 360, 46)).tobytes()    # header: 27°C
+    fc["weather_now"] = wn
+    fc["blocks"][0]["live"] = True
+    c = render.render_today(fc)
+    assert a.crop((10, 125, 345, 155)).tobytes() != c.crop((10, 125, 345, 155)).tobytes()
+
+
+def test_weather_screen_now_sun_and_outlook():
+    fc = forecast("morro-do-maluf", days14=True)
+    a = render.render_weather(fc)
+    fc["weather_now"].pop("sunrise"); fc["weather_now"].pop("sunset")
+    b = render.render_weather(fc)
+    sunrow = (0, 238, 300, 262)
+    assert black(a, sunrow) > black(b, sunrow) + 100
+    fc["daily_forecast"] = []
+    c = render.render_weather(fc)
+    assert black(a, (330, 135, 792, 262)) > black(c, (330, 135, 792, 262)) + 2000
+
+
+def test_tide_area_is_dithered_25_percent():
+    img = render.render_today(forecast("morro-do-maluf", days14=True)).convert("L")
+    px = img.load()
+    # well under the curve, between labels: one black pixel per 2x2 cell
+    cell = [px[x, y] for x in range(600, 640) for y in range(236, 244)]
+    assert 0.2 <= cell.count(0) / len(cell) <= 0.3
+
+
+def test_tide_now_marker_moves_with_time():
+    fc = forecast("morro-do-maluf", days14=True)
+    a = render.render_today(fc)
+    fc["updated_ts"] += 6 * 3600
+    b = render.render_today(fc)
+    tide = (384, 180, 792, 248)
+    assert a.crop(tide).tobytes() != b.crop(tide).tobytes()
+
+
+def test_good_blocks_are_filled_bars():
+    fc = forecast("morro-do-maluf", days14=True)
+    a = render.render_today(fc)
+    fc["next24"]["score"] = [7.0] * 8
+    b = render.render_today(fc)
+    bars = (388, 95, 784, 150)
+    assert black(b, bars) > black(a, bars) + 1500
+
+
+def test_wide_without_weather_or_series():
+    fc = forecast("quebra-mar")  # 3-day fixtures: no weather, short outlook
+    for k in ("weather_now", "daily_forecast", "swell_alert", "next24", "tide_24h"):
+        fc.pop(k)
+    for img in render.frames(fc).values():
+        assert img.size == (792, 272)
+
+
+def test_no_alert_pill_points_to_best_day_when_today_has_no_window():
+    fc = forecast("morro-do-maluf", days14=True)
+    a = render.render_today(fc)
+    fc["best_window_today"] = None  # night run: the left box shows AMANHÃ
+    b = render.render_today(fc)
+    pill = (360, 6, 792, 34)
+    assert a.crop(pill).tobytes() != b.crop(pill).tobytes()

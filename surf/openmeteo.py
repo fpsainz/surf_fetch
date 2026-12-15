@@ -39,9 +39,12 @@ TRAINS = {"swell": "swell_wave", "swell2": "secondary_swell_wave", "wind_wave": 
 MARINE_VARS = ",".join([f"{p}_{k}" for p in TRAINS.values() for k in ("height", "period", "direction")]
                        + ["wave_height", "sea_level_height_msl"])
 WIND_VARS = ("wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "pressure_msl")
-WX_HOURLY = ("temperature_2m", "weather_code")
+WX_HOURLY = ("temperature_2m", "weather_code", "relative_humidity_2m", "uv_index")
 DAILY_VARS = ("temperature_2m_max", "temperature_2m_min", "precipitation_probability_max",
-              "weather_code", "wind_speed_10m_max", "wind_direction_10m_dominant")
+              "weather_code", "wind_speed_10m_max", "wind_direction_10m_dominant",
+              "uv_index_max", "relative_humidity_2m_mean")
+# UV: ecmwf_ifs025 returns only nulls at Santos (2026-12), so UV comes from GFS alone
+# (a model whose column is all null is left out of the blend by _pick).
 FORECAST_DAYS = 14
 
 MARINE_EU = ("best_match",)
@@ -214,17 +217,20 @@ def _blend_at(cols: dict[str, list], i: int, categorical: bool = False):
 
 
 def parse_weather(weather: dict) -> dict:
-    """Hourly temperature/weather code and the daily summary, ECMWF+GFS blended.
-    -> {"hourly": {ts: {"temp", "code"}}, "daily": [{"date", "tmax", "tmin", "rain",
-    "code", "wind_kt", "wind_dir"}]}. Missing variables give empty/None fields."""
+    """Hourly weather and the daily summary, ECMWF+GFS blended.
+    -> {"hourly": {ts: {"temp", "code", "rh", "uv"}},
+        "daily": [{"date", "tmax", "tmin", "rain", "code", "wind_kt", "wind_dir", "uv_max", "rh"}]}.
+    Missing variables give empty/None fields."""
     weather = weather or {}
     hourly = weather.get("hourly") or {}
     ts = hourly.get("time") or []
     temp, code = _pick(hourly, "temperature_2m"), _pick(hourly, "weather_code")
+    rh, uv = _pick(hourly, "relative_humidity_2m"), _pick(hourly, "uv_index")
     hours = {}
-    if temp or code:
+    if temp or code or rh or uv:
         for i, t in enumerate(ts):
-            hours[t] = {"temp": _blend_at(temp, i), "code": _blend_at(code, i, categorical=True)}
+            hours[t] = {"temp": _blend_at(temp, i), "code": _blend_at(code, i, categorical=True),
+                        "rh": _blend_at(rh, i), "uv": _blend_at(uv, i)}
 
     daily = weather.get("daily") or {}
     dts = daily.get("time") or []
@@ -241,6 +247,8 @@ def parse_weather(weather: dict) -> dict:
             "code": _blend_at(cols["weather_code"], i, categorical=True),
             "wind_kt": _blend_at(cols["wind_speed_10m_max"], i),
             "wind_dir": wdir([(d, WEIGHTS[k]) for k, d in wd.items()]),
+            "uv_max": _blend_at(cols["uv_index_max"], i),
+            "rh": _blend_at(cols["relative_humidity_2m_mean"], i),
         })
     return {"hourly": hours, "daily": days}
 

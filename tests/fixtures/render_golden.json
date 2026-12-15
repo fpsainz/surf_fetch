@@ -7,7 +7,17 @@
  "morro-do-maluf_792x272": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "5c59433534c463dc58a58e44914037d294f66bd2621074245ed8d08c4d7dd70f"
+  "sha256": "30701af3cc6865c4646d9f91c29315a840a7b23f2fbdeed3e5b37bfa728e61c9"
+ },
+ "morro-do-maluf_792x272_14d": {
+  "bytes": 26928,
+  "pillow": "13.0.0",
+  "sha256": "ef27f148d590acd43cd98f3a54cab9770bfcac86f3332eff532112ca3fd7bc38"
+ },
+ "morro-do-maluf_792x272_weather": {
+  "bytes": 26928,
+  "pillow": "13.0.0",
+  "sha256": "10ae6c4752a5e4887daebfde166a680a00a4e9b16b41493f6c8aa78b26082acc"
  },
  "morro-do-maluf_800x480": {
   "bytes": 48000,
@@ -19,14 +29,34 @@
   "pillow": "13.0.0",
   "sha256": "425ac486b2caea3e89ba7e7f9ac25842bfbb082d60e0b231e89654ecbe9fb9d4"
  },
+ "quebra-mar_792x272_alert_14d": {
+  "bytes": 26928,
+  "pillow": "13.0.0",
+  "sha256": "c10af0f4c571d59d74e21c63d79123988cd0f20e20a23e98e03590ce90488b16"
+ },
  "quebra-mar_792x272_alert_live": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "73ff4fc4b5b15495080dd4d756683c72bf5e83a4e0aff43273d1f1923d9b9566"
+  "sha256": "751351a5b71edeb1187c78c3c395c5d375b9c013e348f043369230dc203411df"
  },
  "quebra-mar_792x272_no_weather": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "b42db4e789d3730ef3e6712d78a2cfe3aadec018d6c1a307ff011c010d6a2024"
+  "sha256": "a29fd2186d3eee84c16cfda103d925f59c24c65822798a27cfc0fb602798c566"
+ },
+ "quebra-mar_792x272_no_weather_14d": {
+  "bytes": 26928,
+  "pillow": "13.0.0",
+  "sha256": "3388bd461321f6b3ebea52bd544a856613220c5b17c655126d77ad920dec8ba9"
+ },
+ "quebra-mar_792x272_no_weather_weather": {
+  "bytes": 26928,
+  "pillow": "13.0.0",
+  "sha256": "b0766798ab7d5467e82c5c2ebc3407969b94c04ef2f76a817dce104f7320c0c7"
+ },
+ "quebra-mar_792x272_weather_live": {
+  "bytes": 26928,
+  "pillow": "13.0.0",
+  "sha256": "9ba3bfcefb0d48243ab5e0be8c5e6a1180b0189ae6babce2369b3a63ab4eed2f"
  }
 }

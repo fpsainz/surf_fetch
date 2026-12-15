@@ -12,7 +12,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ("forecast.json", "forecast.bin", "forecast.png", "forecast.bmp")
+FILES = ("forecast.json", "forecast.bin", "forecast.png", "forecast.bmp",
+         "forecast_14d.bin", "forecast_14d.png", "forecast_14d.bmp",
+         "weather.bin", "weather.png", "weather.bmp")
+SCREENS = (("forecast", "Surf hoje"), ("forecast_14d", "Surf 14 dias"), ("weather", "Tempo"))
 
 CSS = """
 body{font-family:system-ui,sans-serif;margin:16px;background:#f4f4f2;color:#111}
@@ -23,6 +26,7 @@ h1{font-size:20px;margin:0 0 12px}
 .card h2{font-size:16px;margin:0 0 6px}
 .meta{font-size:13px;color:#444;margin:4px 0 8px}
 .card img{display:block;max-width:100%;height:auto;image-rendering:pixelated;border:1px solid #000}
+.card figure{margin:0 0 10px}.card figcaption{font-size:12px;font-weight:600;margin:0 0 3px}
 .links{font-size:13px;margin-top:8px}.links a{margin-right:10px}
 footer{font-size:12px;color:#666;margin-top:16px}
 .status{font-size:12px;color:#555;margin:-6px 0 12px}
@@ -68,9 +72,13 @@ def card(key: str, spot: dict, outdir: Path) -> str:
     a = fc.get("swell_alert")
     alert = (f'<p class="alert">⚠ alerta de swell: {html.escape(a.get("summary") or "")}</p>' if a
              else '<p class="meta">sem alerta de swell no horizonte</p>' if "swell_alert" in fc else "")
-    links = " ".join(f'<a href="{key}/{f}">{f.split(".")[1].upper()}</a>'
-                     for f in FILES if (d / f).exists())
-    img = f'<img src="{key}/forecast.png" alt="previsão {name}">' if (d / "forecast.png").exists() else ""
+    def link_label(f: str) -> str:
+        stem, ext = f.rsplit(".", 1)
+        tag = {"forecast": "", "forecast_14d": "14D ", "weather": "TEMPO "}.get(stem, stem + " ")
+        return f"{tag}{ext.upper()}"
+    links = " ".join(f'<a href="{key}/{f}">{link_label(f)}</a>' for f in FILES if (d / f).exists())
+    img = "".join(f'<figure><figcaption>{cap}</figcaption><img src="{key}/{stem}.png" alt="{cap}: {name}"></figure>'
+                  for stem, cap in SCREENS if (d / f"{stem}.png").exists())
     return (f'<div class="card"><h2>{name}</h2><p class="meta">{" · ".join(meta)}</p>'
             f'{alert}{img}<p class="links">{links}</p></div>')
 
@@ -87,9 +95,10 @@ def main(outdir: Path = ROOT / "output", spots_file: Path = ROOT / "spots.json")
 <div class="grid">
 {body}
 </div>
-<footer>Frames 1-bit 792x272 (CrowPanel 5.79") gerados para o display e-ink.
-JSON = dados para o ESP32 (schema v4: blocos, marés, clima, alerta de swell, 14 dias);
-BIN = framebuffer 1bpp, 26 928 bytes (bit 1 = preto).</footer>
+<footer>Três telas 1-bit 792x272 (CrowPanel 5.79") por pico: surf hoje (forecast.bin),
+surf 14 dias (forecast_14d.bin) e tempo (weather.bin). JSON = dados para o ESP32 (schema v5:
+blocos, marés, clima com umidade, UV e nascer/pôr do sol, alerta de swell, 14 dias, séries de
+24 h); BIN = framebuffer 1bpp, 26 928 bytes cada (bit 1 = preto).</footer>
 </body></html>
 """
     outdir.mkdir(parents=True, exist_ok=True)
