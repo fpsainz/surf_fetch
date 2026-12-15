@@ -451,6 +451,18 @@ def weather_label(code: int | None, rain: float | None = None, day: bool = True)
     return "SOL" if day else "LIMPO"
 
 
+WMO_PT = {0: "CÉU LIMPO", 1: "POUCAS NUVENS", 2: "PARC. NUBLADO", 3: "NUBLADO", 45: "NEBLINA",
+          48: "NEBLINA", 51: "GAROA FRACA", 53: "GAROA", 55: "GAROA FORTE", 56: "GAROA GELADA",
+          57: "GAROA GELADA", 61: "CHUVA LEVE", 63: "CHUVA", 65: "CHUVA FORTE", 66: "CHUVA GELADA",
+          67: "CHUVA GELADA", 80: "PANCADAS LEVES", 81: "PANCADAS", 82: "PANCADAS FORTES",
+          95: "TROVOADA", 96: "TROVOADA C/ GRANIZO", 99: "TROVOADA C/ GRANIZO"}
+
+
+def weather_desc(code: int | None) -> str | None:
+    """Readable WMO condition in PT for the weather screen (e.g. CHUVA LEVE)."""
+    return None if code is None else WMO_PT.get(int(code))
+
+
 def uv_label(uv: float | None) -> str | None:
     """WHO UV index bands: 0-2 BAIXO, 3-5 MOD, 6-7 ALTO, 8-10 M.ALTO, 11+ EXTR."""
     if uv is None:
@@ -479,7 +491,7 @@ def weather_now(weather: dict | None, now: datetime, lat: float | None, lon: flo
     d = next((x for x in (weather or {}).get("daily") or [] if x["date"] == today), {})
     out = {"temp_c": _int(w.get("temp")), "temp_min_c": _int(d.get("tmin")), "temp_max_c": _int(d.get("tmax")),
            "humidity_pct": _int(w.get("rh")), "uv_index": _int(w.get("uv")), "uv_label": uv_label(w.get("uv")),
-           "condition": weather_label(w.get("code"), None, day)}
+           "condition": weather_label(w.get("code"), None, day), "desc": weather_desc(w.get("code"))}
     if tz and lat is not None and lon is not None:  # local sunrise/sunset for the weather screen
         zone = ZoneInfo(tz)
         st = sun.sun_times(now.astimezone(zone).date(), lat, lon)
@@ -584,18 +596,27 @@ def swell_alert(hours: list[dict], tz: str, now: datetime,
 
 
 def next_24h(blocks: list[dict], weather: dict | None, tz: str, now: datetime) -> dict:
-    """Compact series for the 24 h chart: 8 blocks of 3 h from the current block
-    (max break height, score) + hourly temperature from the same start."""
+    """Compact series for the 24 h charts: 8 blocks of 3 h from the current block
+    (max break height, score, max rain chance) + hourly temperature from the same start."""
     t0 = int(model.block_start(now.astimezone(ZoneInfo(tz))).timestamp())
     bs = [b for b in sorted(blocks, key=lambda b: b["ts"]) if b["ts"] >= t0][:8]
     hourly = (weather or {}).get("hourly") or {}
+    def rain(i):
+        v = [(hourly.get(t0 + (3 * i + k) * 3600) or {}).get("pp") for k in range(3)]
+        v = [x for x in v if x is not None]
+        return _int(max(v)) if v else None
     return {"t0": t0, "h": [_round(b["h_max"]) for b in bs], "score": [b["score"] for b in bs],
-            "temp": [_int((hourly.get(t0 + k * 3600) or {}).get("temp")) for k in range(24)] if hourly else []}
+            "temp": [_int((hourly.get(t0 + k * 3600) or {}).get("temp")) for k in range(24)] if hourly else [],
+            "rain": [rain(i) for i in range(8)] if hourly else []}
 
 
-def tide_24h(series: list, now: datetime) -> dict:
-    """Hourly tide heights for the next 24 h (25 points from the current hour), in cm."""
-    t0 = int(now.timestamp()) // 3600 * 3600
+def tide_24h(series: list, now: datetime, tz: str | None = None) -> dict:
+    """Hourly tide heights over the 24 h chart window, in cm: 25 points from the start
+    of the current 3 h block (same origin as next24, so waves and tide share one axis)."""
+    if tz:
+        t0 = int(model.block_start(now.astimezone(ZoneInfo(tz))).timestamp())
+    else:
+        t0 = int(now.timestamp()) // 3600 * 3600
     return {"t0": t0, "h_cm": [_int(None if (h := tide_at(t0 + k * 3600, series)) is None else h * 100)
                                for k in range(25)]}
 
@@ -620,7 +641,7 @@ def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | 
         "live_wind_used": live_used,
         "weather_now": weather_now(res.get("weather"), now, prof.lat, prof.lon, tz),
         "next24": next_24h(blocks, res.get("weather"), tz, now),
-        "tide_24h": tide_24h(series, now),
+        "tide_24h": tide_24h(series, now, tz),
         "daily_forecast": daily_forecast(hours, res.get("weather"), tz, today, prof.lat, prof.lon),
         "swell_alert": swell_alert(hours, tz, now, prof.lat, prof.lon),
     }

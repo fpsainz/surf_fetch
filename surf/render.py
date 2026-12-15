@@ -392,20 +392,6 @@ def _dow(fc: dict, i: int) -> str:
         return ""
 
 
-def _vtext(img: Image.Image, x: float, y: float, text: str, f, fg=BLACK):
-    """Vertical text (reads bottom-up), centred at (x, y): chart titles in the gutter."""
-    tmp = ImageDraw.Draw(img)
-    w, h = int(tmp.textlength(text, font=f)) + 2, f.size + 4
-    lab = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(lab).text((1, h / 2), text, font=f, fill=255, anchor="lm")
-    lab = lab.rotate(90, expand=True)
-    img.paste(fg, (int(x - lab.width / 2), int(y - lab.height / 2)), mask=lab)
-
-
-def _best_day_ahead(fc: dict, days: int = 7) -> tuple[int, dict] | None:
-    ahead = [(i, e) for i, e in enumerate((fc.get("daily_forecast") or [])[:days + 1])
-             if i and e.get("best_score") is not None]
-    return max(ahead, key=lambda ie: ie[1]["best_score"]) if ahead else None
 
 
 def _scale(*fs):
@@ -415,8 +401,7 @@ def _scale(*fs):
             lambda v: v * sx, lambda v: v * sy, s)
 
 
-GOOD_SCORE = 6.0   # BOM and up: solid bars
-FAIR_SCORE = 4.0   # REGULAR: hatched bars; below: outlined
+GOOD_SCORE = 6.0   # screen 1: wave markers solid from BOM up, hollow below
 
 
 def _halo(d, xy, text, f, anchor="la", fg=BLACK, halo=WHITE):
@@ -426,6 +411,7 @@ def _halo(d, xy, text, f, anchor="la", fg=BLACK, halo=WHITE):
 
 def _dither25(img: Image.Image, polygon: list[tuple[float, float]]):
     """Fill a polygon with a 25% pattern: one black pixel in every 2x2 cell."""
+    from PIL import ImageChops
     mask = Image.new("L", img.size, 0)
     ImageDraw.Draw(mask).polygon(polygon, fill=255)
     pat = Image.new("L", img.size, 0)
@@ -436,55 +422,44 @@ def _dither25(img: Image.Image, polygon: list[tuple[float, float]]):
     for y in range(max(0, y0 - y0 % 2), min(h, y1), 2):
         for x in range(max(0, x0 - x0 % 2), min(w, x1), 2):
             px[x, y] = 255
-    from PIL import ImageChops
     img.paste(BLACK, (0, 0), ImageChops.multiply(mask, pat))
 
 
-def _hatch(d, rect, step: float = 4.0, fg=BLACK):
-    """Outlined bar with 45-degree hatching (REGULAR days)."""
-    x0, y0, x1, y1 = rect
-    k = x0 - (y1 - y0)
-    while k < x1:
-        # line from (k, y1) going up-right; clip to the rectangle
-        ax, ay = k, y1
-        bx, by = k + (y1 - y0), y0
-        if ax < x0:
-            ay -= x0 - ax
-            ax = x0
-        if bx > x1:
-            by += bx - x1
-            bx = x1
-        if ay >= y0 and by <= y1 and ax <= bx:
-            d.line([(ax, ay), (bx, by)], fill=fg, width=1)
-        k += step
-    d.rectangle(rect, outline=fg, width=1)
-
-
-def _bar(d, rect, score, s: float, force_solid: bool = False):
-    if force_solid or (score is not None and score >= GOOD_SCORE):
-        d.rectangle(rect, fill=BLACK)
-    elif score is not None and score >= FAIR_SCORE:
-        _hatch(d, rect, 4 * s)
-    else:
-        d.rectangle(rect, outline=BLACK, width=max(1, int(2 * s)))
-
-
-def _header(d, fc, F, X, Y, s, subtitle: str, extra: str = ""):
+def _header(d, fc, F, X, Y, s, subtitle: str, extra: str = "", max_w: float = 320):
     name = fc.get("spot", "?")
-    d.text((X(12), Y(17)), name, font=_fit(d, name, int(24 * s), True, X(320)), fill=BLACK, anchor="lm")
+    d.text((X(12), Y(17)), name, font=_fit(d, name, int(24 * s), True, X(max_w)), fill=BLACK, anchor="lm")
     sub = f"{subtitle}{_updated_label(fc)}" + (f" · {extra}" if extra else "")
     d.text((X(12), Y(38)), sub, font=F(11), fill=BLACK, anchor="lm")
     return X(12) + d.textlength(sub, font=F(11))
 
 
+def _legend(d, x_right: float, y: float, items: list[tuple[str, str]], f, s: float):
+    """Right-aligned line legend: items = [(label, 'solid'|'dashed')]."""
+    x = x_right
+    for label, style in reversed(items):
+        d.text((x, y), label, font=f, fill=BLACK, anchor="rm")
+        x -= d.textlength(label, font=f) + 4 * s
+        seg = [(x - 18 * s, y), (x, y)]
+        if style == "solid":
+            d.line(seg, fill=BLACK, width=max(1, int(3 * s)))
+        else:
+            _dashed(d, seg, width=1, dash=3 * s, gap=2 * s)
+        x -= 18 * s + 12 * s
+
+
+CARD_DEG = {c: i * 22.5 for i, c in enumerate(("N", "NNE", "NE", "ENE", "L", "ESE", "SE", "SSE",
+                                                "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"))}
+
+
 def render_today(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
-    """Screen 1, surf today & 24 h (792x272 reference). Weather stays on its own screen:
-    only the current temperature appears, discreetly, in the header."""
+    """Screen 1, surf today & 24 h (792x272 reference). Left: now + best time.
+    Right: ONE chart on one 24 h time axis: waves as a thick line with markers
+    (solid = score >= 6) and the tide as a smooth dashed curve over a 25% dither."""
     F, X, Y, s = _scale(width / 792, height / 272)
     img = Image.new("L", (width, height), WHITE)
     d = ImageDraw.Draw(img)
 
-    # ---- header: spot, time, source, current temperature, confidence | alert / best pill
+    # ---- header (the alert pill only exists when there is an alert)
     wn = fc.get("weather_now") or {}
     src = "SL" if fc.get("source") == "surfline" else "OM"
     temp = f"{wn['temp_c']}°C" if wn.get("temp_c") is not None else ""
@@ -496,21 +471,10 @@ def render_today(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
                    fc.get("confidence"))
     day, win = _best(fc)
     a = fc.get("swell_alert")
-    pill = (X(360), Y(7), width - X(8), Y(33))
     if a:
-        _pill(d, pill, _alert_text(a), F(13, True), True, "warn")
-    else:
-        tw = fc.get("best_window_tomorrow")
-        txt = "SEM ALERTA DE SWELL NOS PRÓXIMOS 14 DIAS"
-        if day == "HOJE" and tw:
-            txt = f"SEM ALERTA DE SWELL • MELHOR AMANHÃ {tw['window']} {tw['rating']} {tw['score']:.1f}"
-        elif (ie := _best_day_ahead(fc)) and ie[1].get("surf_max") is not None:
-            i, e = ie
-            txt = (f"SEM ALERTA DE SWELL • MELHOR DIA {_dow(fc, i)} {e['date']} "
-                   f"{e['surf_max']:.1f}m {e['best_score']:.1f}")
-        _pill(d, pill, txt, F(12, True), False, "star")
+        _pill(d, (X(360), Y(7), width - X(8), Y(33)), _alert_text(a), F(13, True), True, "warn")
 
-    # ---- left column: now (more breathing room without the weather block)
+    # ---- left column: now + best time
     blocks = fc.get("blocks") or []
     b = blocks[0] if blocks else {}
     if b:
@@ -520,8 +484,7 @@ def render_today(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
         hs = _fmt_h(b) + ("m" if lo is not None or hi is not None else "")
         d.text((X(10), Y(94)), hs, font=_fit(d, hs, int(54 * s), True, X(224)), fill=BLACK, anchor="lm")
         if b.get("score") is not None:
-            rt = f"{b.get('rating', '')} {b['score']:.1f}"
-            _pill(d, (X(240), Y(76), X(340), Y(100)), rt, F(13, True), True)
+            _pill(d, (X(240), Y(76), X(340), Y(100)), f"{b.get('rating', '')} {b['score']:.1f}", F(13, True), True)
             _stars(img, X(290), Y(112), 5.5 * s, b["score"])
         y = Y(140)
         x = X(12)
@@ -546,7 +509,6 @@ def render_today(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
         if bits:
             t = "  ·  ".join(bits)
             d.text((X(12), Y(176)), t, font=_fit(d, t, int(12 * s), False, X(328)), fill=BLACK, anchor="lm")
-
     box = (X(10), Y(204), X(340), Y(262))
     d.rounded_rectangle(box, radius=10 * s, fill=BLACK)
     if win:
@@ -559,95 +521,123 @@ def render_today(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
         d.text(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), "SEM JANELA DIURNA", font=F(14, True),
                fill=WHITE, anchor="mm")
 
-    # ---- right column, chart 1: 24 h wave bars (no temperature: it lives on the weather screen)
-    n24 = fc.get("next24") or {}
-    px0, px1 = X(388), width - X(8)
+    # ---- right: one integrated chart, one time axis (waves + tide, both in metres)
+    n24, td = fc.get("next24") or {}, fc.get("tide_24h") or {}
+    t0 = n24.get("t0") or td.get("t0")
+    px0, px1 = X(402), width - X(12)
     pw = px1 - px0
+    top_y = Y(50) if a else Y(28)          # no alert: the chart uses the free header space
+    axis = Y(234)
+    _legend(d, px1, Y(44) if a else Y(18), [("Ondas (m)", "solid"), ("Maré (m)", "dashed")], F(10, True), s)
+    d.line([(px0 - X(6), axis), (px1, axis)], fill=BLACK, width=1)
+    if not t0:
+        d.text(((px0 + px1) / 2, Y(150)), "SEM DADOS", font=F(12, True), fill=BLACK, anchor="mm")
+        return img.convert("1", dither=Image.Dither.NONE)
     hs = n24.get("h") or []
-    _vtext(img, X(370), Y(100), "ONDAS 24h", F(9, True))
-    base = Y(144)
-    d.line([(X(380), base), (px1, base)], fill=BLACK, width=1)
-    t0 = n24.get("t0")
-    if hs and t0:
-        slot = pw / 8
-        top = max([v for v in hs if v is not None] + [1.0])
-        wins = [w for w in (fc.get("best_window_today"), fc.get("best_window_tomorrow")) if w]
-        h_first = int(blocks[0]["time"][:2]) if blocks else _local_hour(fc, t0)
-        scores = n24.get("score") or []
-        for i, v in enumerate(hs[:8]):
-            cx = px0 + slot * (i + 0.5)
-            ts = t0 + i * 10800
-            best = any(min(w["end"], ts + 10800) - max(w["start"], ts) >= min(7200, w["end"] - w["start"])
-                       for w in wins)
-            lab = f"{(h_first + 3 * i) % 24:02d}h"
-            ly = Y(153)  # 4 px higher than before: digits/"h" clear of the chart below
-            if best:
-                lw_ = d.textlength(lab, font=F(10, True)) + X(8)
-                d.rounded_rectangle([cx - lw_ / 2, ly - Y(6.5), cx + lw_ / 2, ly + Y(6.5)], radius=6 * s, fill=BLACK)
-                d.text((cx, ly), lab, font=F(10, True), fill=WHITE, anchor="mm")
-            else:
-                d.text((cx, ly), lab, font=F(10), fill=BLACK, anchor="mm")
-            if v is None:
-                d.text((cx, base - Y(8)), "--", font=F(10), fill=BLACK, anchor="mm")
-                continue
-            bh = max(Y(2), v / top * Y(70))
-            _bar(d, [cx - X(13), base - bh, cx + X(13), base], scores[i] if i < len(scores) else None, s)
-            d.text((cx, base - bh - Y(8)), f"{v:.1f}", font=F(11, True), fill=BLACK, anchor="mm")
+    tide = [None if v is None else v / 100 for v in td.get("h_cm") or []]
+    tt0 = td.get("t0") or t0
+    vals = [v for v in hs + tide if v is not None]
+    for t in fc.get("tides") or []:
+        if t0 <= t["ts"] <= t0 + 86400 and t.get("h") is not None:
+            vals.append(t["h"])
+    vmax = max(vals + [1.0]) * 1.12
+    inset = X(14)  # keeps the first point and its label clear of the y-axis labels
+    tx = lambda ts: px0 + inset + (ts - t0) / 86400 * (pw - inset)  # noqa: E731
+    vy = lambda v: axis - v / vmax * (axis - top_y - Y(14))  # noqa: E731
+    for mark in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0):
+        if mark < vmax:
+            y = vy(mark)
+            d.line([(px0 - X(6), y), (px0 - X(2), y)], fill=BLACK, width=1)
+            d.text((px0 - X(8), y), f"{mark:.1f}m", font=F(9, True), fill=BLACK, anchor="rm")
 
-    # ---- right column, chart 2: tide curve with 25% dither fill, "now" marker
-    td = fc.get("tide_24h") or {}
-    _vtext(img, X(370), Y(213), "MARÉ 24h", F(9, True))
-    axis = Y(246)
-    d.line([(X(380), axis), (px1, axis)], fill=BLACK, width=1)
-    th, tt0 = [None if v is None else v / 100 for v in td.get("h_cm") or []], td.get("t0")
-    vals = [v for v in th if v is not None]
-    if vals and tt0:
-        lo_h, hi_h = min(vals), max(vals)
-        for t in fc.get("tides") or []:
-            if tt0 <= t["ts"] <= tt0 + 86400 and t.get("h") is not None:
-                lo_h, hi_h = min(lo_h, t["h"]), max(hi_h, t["h"])
-        span = max(0.1, hi_h - lo_h)
-        tx = lambda ts: px0 + (ts - tt0) / 86400 * pw  # noqa: E731
-        hy = lambda h: Y(226) - (h - lo_h) / span * Y(36)  # noqa: E731
-        xs = [tx(tt0 + k * 3600) for k in range(len(th))]
-        curve = []
-        for run in _runs(xs, th):
-            seg = _smooth([(x, hy(h)) for x, h in run])
-            _dither25(img, seg + [(seg[-1][0], axis), (seg[0][0], axis)])
-            curve += seg
-            d.line(seg, fill=BLACK, width=max(1, int(2 * s)), joint="curve")
-        labels = []
-        for t in fc.get("tides") or []:
-            if not (tt0 <= t["ts"] <= tt0 + 86400) or t.get("h") is None:
-                continue
-            x, y = tx(t["ts"]), hy(t["h"])
+    # tide: 25% dither down to the axis, thin dashed curve on top
+    xs = [tx(tt0 + k * 3600) for k in range(len(tide))]
+    curve = []
+    for run in _runs(xs, tide):
+        seg = [(x, y) for x, y in _smooth([(x, vy(h)) for x, h in run]) if px0 <= x <= px1]
+        if len(seg) < 2:
+            continue
+        _dither25(img, seg + [(seg[-1][0], axis), (seg[0][0], axis)])
+        _dashed(d, seg, width=max(1, int(1.5 * s)), dash=4 * s, gap=3 * s)
+        curve += seg
+    tlabels = []
+    for t in fc.get("tides") or []:
+        if t0 <= t["ts"] <= t0 + 86400 and t.get("h") is not None:
+            x, y = tx(t["ts"]), vy(t["h"])
             d.ellipse([x - 2.5 * s, y - 2.5 * s, x + 2.5 * s, y + 2.5 * s], fill=BLACK)
-            labels.append((x, y, f"{t['time']} {t['h']:.1f}m", t["type"] == "CHEIA"))
-        now_ts = fc.get("updated_ts")
-        if now_ts and curve and tt0 <= now_ts <= tt0 + 86400:
-            x = tx(now_ts)
-            y = min(curve, key=lambda p: abs(p[0] - x))[1]
-            r = 6 * s
-            d.ellipse([x - r - 2, y - r - 2, x + r + 2, y + r + 2], fill=WHITE)
-            d.ellipse([x - r, y - r, x + r, y + r], fill=BLACK)
-            upper = y < hy((lo_h + hi_h) / 2)
-            _halo(d, (x + r + X(3), y + r if upper else y - r), "agora", F(9, True), "lt" if upper else "lb")
-        for x, y, lab, high in labels:
-            f = F(10, True)
-            half = d.textlength(lab, font=f) / 2
-            lx = min(max(x, px0 + half), px1 - half)
-            _halo(d, (lx, y - Y(6) if high else y + Y(6)), lab, f, "mb" if high else "mt")
-        first = tt0 + ((6 - (_local_hour(fc, tt0) % 6)) % 6) * 3600
-        for k in range(5):
-            ts = first + k * 6 * 3600
-            if ts > tt0 + 86400:
-                break
-            x = tx(ts)
-            d.line([(x, axis), (x, axis + Y(3))], fill=BLACK, width=1)
-            d.text((x, Y(255)), f"{_local_hour(fc, ts):02d}h", font=F(9), fill=BLACK, anchor="mm")  # 4 px up
-    else:
-        d.text(((px0 + px1) / 2, Y(215)), "SEM DADOS DE MARÉ", font=F(11), fill=BLACK, anchor="mm")
+            tlabels.append((x, y, f"{t['time']} {t['h']:.1f}m", t["type"] == "CHEIA"))
 
+    # waves: thick line, markers every 3 h (solid if score >= 6), height above each point
+    pts = [(tx(t0 + i * 10800), v) for i, v in enumerate(hs[:8])]
+    wave_line = []
+    for run in _runs([p[0] for p in pts], [p[1] for p in pts]):
+        seg = _smooth([(x, vy(v)) for x, v in run])
+        d.line(seg, fill=BLACK, width=max(2, int(3 * s)), joint="curve")
+        wave_line += seg
+    scores = n24.get("score") or []
+    wlabels = []
+    for i, (x, v) in enumerate(pts):
+        if v is None:
+            continue
+        y, r = vy(v), 4.5 * s
+        good = i < len(scores) and scores[i] is not None and scores[i] >= GOOD_SCORE
+        d.ellipse([x - r, y - r, x + r, y + r], fill=BLACK if good else WHITE, outline=BLACK, width=max(1, int(2 * s)))
+        wlabels.append((x, y - r - Y(3), f"{v:.1f}"))
+
+    # wave labels first; tide labels take the side (above/below) that does not collide
+    taken = []
+    for x, y, lab in wlabels:
+        _halo(d, (x, y), lab, F(11, True), "mb")
+        taken.append(d.textbbox((x, y), lab, font=F(11, True), anchor="mb"))
+    taken += [(x - 6 * s, vy(v) - 6 * s, x + 6 * s, vy(v) + 6 * s) for x, v in pts if v is not None]
+    taken += [(x - 1, y - 2 * s, x + 1, y + 2 * s) for x, y in wave_line]  # the line itself
+    now_ts = fc.get("updated_ts")
+    if now_ts and curve and t0 <= now_ts <= t0 + 86400:
+        x = tx(now_ts)
+        y = min(curve, key=lambda p: abs(p[0] - x))[1]
+        r = 5.5 * s
+        d.ellipse([x - r - 2, y - r - 2, x + r + 2, y + r + 2], fill=WHITE)
+        d.ellipse([x - r, y - r, x + r, y + r], fill=BLACK)
+        _halo(d, (x, y + r + Y(2)), "agora", F(9, True), "mt")
+        lb = d.textbbox((x, y + r + Y(2)), "agora", font=F(9, True), anchor="mt")
+        taken += [(x - r - 2, y - r - 2, x + r + 2, y + r + 2), lb]
+
+    def overlap(bb, pad=3):
+        area = sum(max(0, min(bb[2] + pad, o[2]) - max(bb[0] - pad, o[0]))
+                   * max(0, min(bb[3] + pad, o[3]) - max(bb[1] - pad, o[1])) for o in taken)
+        return area + (1e6 if bb[1] < top_y or bb[3] > axis - 1 else 0)
+
+    for x, y, lab, high in tlabels:
+        f = F(10, True)
+        half = d.textlength(lab, font=f) / 2
+        lx = min(max(x, px0 + half), px1 - half)
+        vert = [(lx, y - Y(5), "mb"), (lx, y + Y(5), "mt")]
+        far = [(lx, y - Y(20), "mb"), (lx, y + Y(20), "mt")]
+        cands = ((vert if high else vert[::-1]) + [(x + 11 * s, y, "lm"), (x - 11 * s, y, "rm")]
+                 + (far if high else far[::-1]))
+        boxes = [d.textbbox((cx, cy), lab, font=f, anchor=an) for cx, cy, an in cands]
+        boxes = [bb if bb[0] >= px0 and bb[2] <= px1 else (*bb[:3], 1e6) for bb in boxes]  # off-chart: last resort
+        # first candidate free of collisions; otherwise the one that overlaps least
+        k = min(range(len(cands)), key=lambda k: (overlap(boxes[k]) > 0, overlap(boxes[k]), k))
+        cx, cy, an = cands[k]
+        _halo(d, (cx, cy), lab, f, an)
+        taken.append(d.textbbox((cx, cy), lab, font=f, anchor=an))
+    # time axis: one label per 3 h block, best window as a black pill
+    wins = [w for w in (fc.get("best_window_today"), fc.get("best_window_tomorrow")) if w]
+    h_first = int(blocks[0]["time"][:2]) if blocks else _local_hour(fc, t0)
+    for i in range(8):
+        ts = t0 + i * 10800
+        x = tx(ts)
+        d.line([(x, axis), (x, axis + Y(3))], fill=BLACK, width=1)
+        best = any(min(w["end"], ts + 10800) - max(w["start"], ts) >= min(7200, w["end"] - w["start"]) for w in wins)
+        lab = f"{(h_first + 3 * i) % 24:02d}h"
+        ly = Y(246)
+        if best:
+            lw_ = d.textlength(lab, font=F(10, True)) + X(8)
+            d.rounded_rectangle([x - lw_ / 2, ly - Y(6.5), x + lw_ / 2, ly + Y(6.5)], radius=6 * s, fill=BLACK)
+            d.text((x, ly), lab, font=F(10, True), fill=WHITE, anchor="mm")
+        else:
+            d.text((x, ly), lab, font=F(10), fill=BLACK, anchor="mm")
     return img.convert("1", dither=Image.Dither.NONE)
 
 
@@ -658,184 +648,215 @@ def _local_hour(fc: dict, ts: int) -> int:
 
 
 def render_14d(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
-    """Screen 2, surf 14 days & swell alert: the whole screen is the wave outlook.
-    Bars: solid = BOM+ (>= 6), hatched = REGULAR (4-6), outlined = weaker; alert day
-    solid with a warning sign and inverted date. On top of each bar: score and
-    period/direction; under the date, the height."""
+    """Screen 2, surf 14 days: thick line of the daily max wave (value over each point,
+    alert day highlighted) and a thin dashed line of the max temperature (own scale,
+    upper band, value on each point). Under the axis: swell arrow, direction+period
+    and date for every day. No quality classes."""
     F, X, Y, s = _scale(width / 792, height / 272)
     img = Image.new("L", (width, height), WHITE)
     d = ImageDraw.Draw(img)
-    _header(d, fc, F, X, Y, s, "SURF 14 DIAS · ")
-
+    _header(d, fc, F, X, Y, s, "SURF 14 DIAS · ", max_w=380)
+    _legend(d, width - X(10), Y(17), [("Onda (m)", "solid"), ("Temp máx (°C)", "dashed")], F(10, True), s)
     a = fc.get("swell_alert")
-    band = (X(8), Y(46), width - X(8), Y(70))
     if a:
         conf = f" • conf. {a['confidence']}" if a.get("confidence") else ""
-        _pill(d, band, _alert_text(a) + conf, F(14, True), True, "warn")
-    else:
-        _pill(d, band, "SEM ALERTA DE SWELL NOS PRÓXIMOS 14 DIAS", F(13, True), False)
-    x = width - X(10)  # legend, right to left: swatches drawn as shapes (no glyphs)
-    for label, score in (("FRACO", 0.0), ("REGULAR", FAIR_SCORE), ("BOM+", GOOD_SCORE)):
-        d.text((x, Y(17)), label, font=F(10, True), fill=BLACK, anchor="rm")
-        x -= d.textlength(label, font=F(10, True)) + X(5)
-        _bar(d, [x - X(11), Y(12), x, Y(23)], score, s * 0.6)
-        x -= X(22)
+        _pill(d, (X(8), Y(46), width - X(8), Y(70)), _alert_text(a) + conf, F(14, True), True, "warn")
 
     days = (fc.get("daily_forecast") or [])[:14]
     if not days:
-        d.text((width / 2, Y(160)), "PANORAMA INDISPONÍVEL", font=F(14, True), fill=BLACK, anchor="mm")
+        d.text((width / 2, Y(150)), "PANORAMA INDISPONÍVEL", font=F(14, True), fill=BLACK, anchor="mm")
         return img.convert("1", dither=Image.Dither.NONE)
-    x0, x1 = X(39), width - X(6)  # 5 px further right than before: the y-axis labels fit
+    x0, x1 = X(50), width - X(10)       # y-axis labels (1.0m) need ~40 px on the left
     cw = (x1 - x0) / 14
+    cxs = [x0 + cw * (i + 0.5) for i in range(len(days))]
+    T = Y(78) if a else Y(50)
+    base = Y(200)
     alert_day = a and (a.get("date_label") or "")[-5:]
-    base, hmax_px = Y(222), Y(112)
-    top = max([e["surf_max"] for e in days if e.get("surf_max") is not None] + [1.0])
+
+    # waves: lower band, left axis in metres
+    waves = [e.get("surf_max") for e in days]
+    wtop = max([v for v in waves if v is not None] + [1.0]) * 1.05
+    wy = lambda v: base - v / wtop * (base - T - Y(52))  # noqa: E731
     d.line([(x0 - X(4), base), (x1, base)], fill=BLACK, width=1)
     for mark in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0):
-        if mark <= top:
-            y = base - mark / top * hmax_px
-            d.line([(x0 - X(4), y), (x0 - X(1), y)], fill=BLACK, width=1)
-            d.text((x0 - X(6), y), f"{mark:g}m", font=F(9), fill=BLACK, anchor="rm")
-    for i, e in enumerate(days):
-        cx = x0 + cw * (i + 0.5)
+        if mark <= wtop:
+            y = wy(mark)
+            d.line([(x0 - X(4), y), (x0, y)], fill=BLACK, width=1)
+            d.text((x0 - X(7), y), f"{mark:.1f}m", font=F(9, True), fill=BLACK, anchor="rm")
+
+    # max temperature: upper band, own scale (values written on the points)
+    temps = [e.get("temp_max") for e in days]
+    tv = [t for t in temps if t is not None]
+    if tv:
+        lo_t, hi_t = min(tv), max(tv)
+        ty = lambda t: T + Y(34) - (t - lo_t) / max(1, hi_t - lo_t) * Y(22)  # noqa: E731
+        for run in _runs(cxs, temps):
+            _dashed(d, _smooth([(x, ty(t)) for x, t in run]), width=1, dash=4 * s, gap=3 * s)
+        for x, t in zip(cxs, temps):
+            if t is not None:
+                y = ty(t)
+                d.ellipse([x - 2.5 * s, y - 2.5 * s, x + 2.5 * s, y + 2.5 * s], fill=WHITE, outline=BLACK)
+                _halo(d, (x, y - Y(4)), f"{t}°", F(9, True), "mb")
+
+    for run in _runs(cxs, waves):
+        d.line(_smooth([(x, wy(v)) for x, v in run]), fill=BLACK, width=max(2, int(3 * s)), joint="curve")
+    for i, (e, x) in enumerate(zip(days, cxs)):
         is_alert = bool(alert_day) and e.get("date") == alert_day
         v = e.get("surf_max")
         if v is None:
-            d.text((cx, base - Y(8)), "--", font=F(10), fill=BLACK, anchor="mm")
+            d.text((x, base - Y(8)), "--", font=F(10), fill=BLACK, anchor="mm")
         else:
-            bh = max(Y(2), v / top * hmax_px)
-            _bar(d, [cx - X(13), base - bh, cx + X(13), base], e.get("best_score"), s, force_solid=is_alert)
-            y = base - bh - Y(8)
-            if e.get("best_score") is not None:
-                d.text((cx, y), f"{e['best_score']:.1f}", font=F(11, True), fill=BLACK, anchor="mm")
-            pd = " ".join(t for t in (e.get("swell_card") or "", f"{e['period']}s" if e.get("period") else "") if t)
-            if pd:
-                d.text((cx, y - Y(13)), pd, font=_fit(d, pd, int(9 * s), False, cw - X(2)), fill=BLACK, anchor="mm")
+            y = wy(v)
+            r = (6.5 if is_alert else 4) * s
             if is_alert:
-                _warn_icon(d, cx, y - Y(27), 6 * s)
+                d.ellipse([x - r - 2, y - r - 2, x + r + 2, y + r + 2], fill=WHITE, outline=BLACK, width=2)
+            d.ellipse([x - r, y - r, x + r, y + r], fill=BLACK)
+            _halo(d, (x, y - r - Y(3)), f"{v:.1f}m", F(10, True), "mb")
+        # under the axis: swell arrow, direction + period, date
+        card = e.get("swell_card")
+        if card in CARD_DEG:
+            _arrow(d, x, Y(212), 7 * s, CARD_DEG[card])
+        dp = " ".join(t for t in (card or "", f"{e['period']}s" if e.get("period") else "") if t)
+        if dp:
+            d.text((x, Y(229)), dp, font=_fit(d, dp, int(10 * s), True, cw - X(2)), fill=BLACK, anchor="mm")
         lab = f"{_dow(fc, i)} {(e.get('date') or '')[:2]}"
-        f = F(10, True)
-        ly = Y(233)
+        ly = Y(247)
         if is_alert:
-            w = d.textlength(lab, font=f) + X(8)
-            d.rounded_rectangle([cx - w / 2, ly - Y(6.5), cx + w / 2, ly + Y(6.5)], radius=6 * s, fill=BLACK)
-            d.text((cx, ly), lab, font=f, fill=WHITE, anchor="mm")
+            w = d.textlength(lab, font=F(10, True)) + X(8)
+            d.rounded_rectangle([x - w / 2, ly - Y(6.5), x + w / 2, ly + Y(6.5)], radius=6 * s, fill=BLACK)
+            d.text((x, ly), lab, font=F(10, True), fill=WHITE, anchor="mm")
         else:
-            d.text((cx, ly), lab, font=f, fill=BLACK, anchor="mm")
-        if v is not None:
-            d.text((cx, Y(250)), f"{v:.1f}m", font=F(11, True), fill=BLACK, anchor="mm")
+            d.text((x, ly), lab, font=F(10, True), fill=BLACK, anchor="mm")
     return img.convert("1", dither=Image.Dither.NONE)
 
 
 def render_weather(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
-    """Screen 3, local weather only (no waves/tide): now on the left (sky, temperature,
-    min/max, humidity, UV, wind, sunrise/sunset), 24 h temperature curve top right and
-    the 14-day outlook (max solid / min dashed, sky, rain chance, UV) bottom right."""
+    """Screen 3, weather only, 3 columns split by thin rules:
+    now (+ 2x2 metrics) | next 24 h (temperature curve over rain bars) | next 7 days list
+    (min, range bar on the week's track, max, rain)."""
     from . import model
     F, X, Y, s = _scale(width / 792, height / 272)
     img = Image.new("L", (width, height), WHITE)
     d = ImageDraw.Draw(img)
-    _header(d, fc, F, X, Y, s, "PREVISÃO DO TEMPO · ")
+    c1, c2 = X(262), X(530)
+    for x in (c1, c2):
+        d.line([(x, Y(10)), (x, height - Y(10))], fill=BLACK, width=1)
     wn = fc.get("weather_now") or {}
-    days = (fc.get("daily_forecast") or [])[:14]
-    temps = (fc.get("next24") or {}).get("temp") or []
-    if not any(v is not None for v in wn.values()) and not any(e.get("temp_max") is not None for e in days):
-        d.text((width / 2, Y(150)), "PREVISÃO DO TEMPO INDISPONÍVEL", font=F(14, True), fill=BLACK, anchor="mm")
-        return img.convert("1", dither=Image.Dither.NONE)
+    days = (fc.get("daily_forecast") or [])[:7]
+    n24 = fc.get("next24") or {}
 
-    # ---- left: now
-    _wx_icon(d, X(42), Y(86), 26 * s, wn.get("condition"))
-    t = "--" if wn.get("temp_c") is None else f"{wn['temp_c']}°C"
-    d.text((X(80), Y(84)), t, font=F(46, True), fill=BLACK, anchor="lm")
-    if wn.get("condition"):
-        d.text((X(42), Y(123)), wn["condition"], font=F(12, True), fill=BLACK, anchor="mm")
-    rows = []
-    if wn.get("temp_min_c") is not None and wn.get("temp_max_c") is not None:
-        rows.append((f"mín {wn['temp_min_c']}°  /  máx {wn['temp_max_c']}°", True))
-    if wn.get("humidity_pct") is not None:
-        rows.append((f"Umidade {wn['humidity_pct']}%", False))
-    if wn.get("uv_index") is not None:
-        rows.append((f"UV {wn['uv_index']} {wn.get('uv_label') or ''}".strip(), True))
-    b = (fc.get("blocks") or [{}])[0]
-    if b.get("wind_kt") is not None:
-        card = model.cardinal(b.get("wind_dir")) or ""
-        rows.append((f"Vento {b['wind_kt']}kt {card}".strip() + (" (medido)" if b.get("live") else ""), False))
-    for k, (txt, bold) in enumerate(rows):
-        d.text((X(80), Y(122 + 22 * k) + (Y(4) if k else 0)), txt, font=F(15, bold), fill=BLACK, anchor="lm")
-    if wn.get("sunrise") and wn.get("sunset"):
-        y = Y(250)
-        _wx_icon(d, X(22), y, 9 * s, "SOL")
-        d.polygon([(X(36), y + Y(3)), (X(42), y - Y(4)), (X(48), y + Y(3))], fill=BLACK)
-        d.text((X(52), y), wn["sunrise"], font=F(15, True), fill=BLACK, anchor="lm")
-        _wx_icon(d, X(130), y, 9 * s, "SOL")
-        d.polygon([(X(144), y - Y(3)), (X(150), y + Y(4)), (X(156), y - Y(3))], fill=BLACK)
-        d.text((X(160), y), wn["sunset"], font=F(15, True), fill=BLACK, anchor="lm")
+    # ---- column 1: now
+    name = fc.get("spot", "?")
+    d.text((X(10), Y(16)), name, font=_fit(d, name, int(20 * s), True, c1 - X(20)), fill=BLACK, anchor="lm")
+    d.text((X(10), Y(34)), f"TEMPO · {_updated_label(fc)}", font=F(10), fill=BLACK, anchor="lm")
+    if any(v is not None for v in wn.values()):
+        _wx_icon(d, X(32), Y(72), 20 * s, wn.get("condition"))
+        t = "--" if wn.get("temp_c") is None else f"{wn['temp_c']}°C"
+        d.text((X(60), Y(70)), t, font=_fit(d, t, int(40 * s), True, c1 - X(70)), fill=BLACK, anchor="lm")
+        desc = wn.get("desc") or wn.get("condition") or ""
+        d.text((X(60), Y(99)), desc, font=_fit(d, desc, int(12 * s), True, c1 - X(68)), fill=BLACK, anchor="lm")
+        if wn.get("temp_min_c") is not None and wn.get("temp_max_c") is not None:
+            d.text((X(60), Y(116)), f"Mín {wn['temp_min_c']}° / Máx {wn['temp_max_c']}°", font=F(12),
+                   fill=BLACK, anchor="lm")
+        d.line([(X(10), Y(132)), (c1 - X(10), Y(132))], fill=BLACK, width=1)
+        b = (fc.get("blocks") or [{}])[0]
+        wind = None
+        if b.get("wind_kt") is not None:
+            wind = f"{b['wind_kt']}kt {model.cardinal(b.get('wind_dir')) or ''}".strip()
+        cells = [("UMIDADE", None if wn.get("humidity_pct") is None else f"{wn['humidity_pct']}%"),
+                 ("ÍNDICE UV", None if wn.get("uv_index") is None else f"{wn['uv_index']} {wn.get('uv_label') or ''}"),
+                 ("VENTO" + (" (medido)" if b.get("live") else ""), wind),
+                 ("SOL", "sun")]
+        cw1 = (c1 - X(20)) / 2
+        for k, (lab, val) in enumerate(cells):
+            cx, cy = X(12) + cw1 * (k % 2), Y(148) + Y(58) * (k // 2)
+            d.text((cx, cy), lab, font=F(9, True), fill=BLACK, anchor="lm")
+            if val == "sun":
+                if wn.get("sunrise") and wn.get("sunset"):
+                    y = cy + Y(22)
+                    d.polygon([(cx, y + Y(4)), (cx + X(5), y - Y(4)), (cx + X(10), y + Y(4))], fill=BLACK)
+                    d.text((cx + X(13), y), wn["sunrise"], font=F(14, True), fill=BLACK, anchor="lm")
+                    x2 = cx + X(13) + d.textlength(wn["sunrise"], font=F(14, True)) + X(8)
+                    d.polygon([(x2, y - Y(4)), (x2 + X(5), y + Y(4)), (x2 + X(10), y - Y(4))], fill=BLACK)
+                    d.text((x2 + X(13), y), wn["sunset"], font=F(14, True), fill=BLACK, anchor="lm")
+                else:
+                    d.text((cx, cy + Y(22)), "--", font=F(16, True), fill=BLACK, anchor="lm")
+            else:
+                v = val or "--"
+                d.text((cx, cy + Y(22)), v, font=_fit(d, v, int(17 * s), True, cw1 - X(6)), fill=BLACK, anchor="lm")
+    else:
+        d.text((c1 / 2, Y(150)), "SEM DADOS", font=F(12, True), fill=BLACK, anchor="mm")
 
-    # ---- right top: 24 h temperature curve (dithered area under it)
-    rx0, rx1 = X(330), width - X(8)
-    rw = rx1 - rx0
-    _vtext(img, X(312), Y(90), "TEMP 24h", F(9, True))
-    axis = Y(117)
-    d.line([(X(322), axis), (rx1, axis)], fill=BLACK, width=1)
-    tv = [v for v in temps[:24] if v is not None]
+    # ---- column 2: next 24 h meteogram (temperature over rain chance)
+    d.text((c1 + X(10), Y(16)), "PRÓXIMAS 24 HORAS", font=F(10, True), fill=BLACK, anchor="lm")
+    temps, rain, t0 = n24.get("temp") or [], n24.get("rain") or [], n24.get("t0")
+    gx0, gx1 = c1 + X(12), c2 - X(10)
+    slot = (gx1 - gx0) / 8
+    sx_ = lambda i: gx0 + slot * (i + 0.5)  # noqa: E731
+    tbase = Y(112)
+    tv = [t for t in temps[:24] if t is not None]
     if tv:
         lo_t, hi_t = min(tv), max(tv)
-        span = max(1, hi_t - lo_t)
-        ty = lambda v: Y(101) - (v - lo_t) / span * Y(40)  # noqa: E731
-        xs = [rx0 + (k + 0.5) * rw / 24 for k in range(len(temps[:24]))]
+        ty = lambda t: Y(100) - (t - lo_t) / max(1, hi_t - lo_t) * Y(46)  # noqa: E731
+        xs = [sx_(k / 3) for k in range(len(temps[:24]))]
         for run in _runs(xs, temps[:24]):
-            seg = _smooth([(x, ty(v)) for x, v in run])
-            _dither25(img, seg + [(seg[-1][0], axis), (seg[0][0], axis)])
+            seg = _smooth([(x, ty(t)) for x, t in run])
+            _dither25(img, seg + [(seg[-1][0], tbase), (seg[0][0], tbase)])
             d.line(seg, fill=BLACK, width=max(1, int(2 * s)), joint="curve")
-        for target, above in ((hi_t, True), (lo_t, False)):
-            k = temps.index(target)
-            x, y = xs[k], ty(target)
-            d.ellipse([x - 3 * s, y - 3 * s, x + 3 * s, y + 3 * s], fill=BLACK)
-            _halo(d, (x, y - Y(6) if above else y - Y(6)), f"{target}°", F(11, True), "mb")
-            if hi_t == lo_t:
-                break
-        t0 = (fc.get("next24") or {}).get("t0")
-        if t0:
-            for k in range(0, 24, 3):
-                x = rx0 + (k + 0.5) * rw / 24
-                d.line([(x, axis), (x, axis + Y(2))], fill=BLACK, width=1)
-                d.text((x, Y(127)), f"{_local_hour(fc, t0 + k * 3600):02d}h", font=F(9), fill=BLACK, anchor="mm")
+        d.line([(gx0, tbase), (gx1, tbase)], fill=BLACK, width=1)
+        for i in range(8):
+            k = 3 * i
+            if k < len(temps) and temps[k] is not None:
+                x, y = sx_(i), ty(temps[k])
+                d.ellipse([x - 2.5 * s, y - 2.5 * s, x + 2.5 * s, y + 2.5 * s], fill=BLACK)
+                _halo(d, (x, y - Y(5)), f"{temps[k]}°", F(10, True), "mb")
+    rbase = Y(236)
+    if any(r is not None for r in rain):
+        d.line([(gx0, rbase), (gx1, rbase)], fill=BLACK, width=1)
+        for i, r in enumerate(rain[:8]):
+            if r is None:
+                continue
+            x = sx_(i)
+            bh = max(Y(1), r / 100 * Y(80))
+            d.rectangle([x - X(7), rbase - bh, x + X(7), rbase], fill=BLACK)
+            d.text((x, rbase - bh - Y(4)), f"{r}%", font=F(9, True), fill=BLACK, anchor="mb")
+        d.text((gx0, Y(124)), "chuva", font=F(9, True), fill=BLACK, anchor="lm")
+    if t0 and (tv or rain):
+        for i in range(8):
+            d.text((sx_(i), Y(249)), f"{_local_hour(fc, t0 + i * 10800):02d}h", font=F(9, True), fill=BLACK,
+                   anchor="mm")
+    if not tv and not rain:
+        d.text(((gx0 + gx1) / 2, Y(150)), "SEM DADOS", font=F(12, True), fill=BLACK, anchor="mm")
 
-    # ---- right bottom: 14 days
-    if days:
-        _vtext(img, X(312), Y(205), "14 DIAS", F(9, True))
-        cw = rw / 14
-        cxs = [rx0 + cw * (i + 0.5) for i in range(len(days))]
-        for i, cx in enumerate(cxs):  # two lines: the 14 columns are ~32 px wide
-            d.text((cx, Y(142)), _dow(fc, i), font=F(9, True), fill=BLACK, anchor="mm")
-            d.text((cx, Y(153)), (days[i].get("date") or "")[:2], font=F(9, True), fill=BLACK, anchor="mm")
-        tmax = [e.get("temp_max") for e in days]
-        tmin = [e.get("temp_min") for e in days]
-        allv = [v for v in tmax + tmin if v is not None]
-        if allv:
-            lo_t, hi_t = min(allv), max(allv)
-            span = max(1, hi_t - lo_t)
-            ty = lambda v: Y(200) - (v - lo_t) / span * Y(26)  # noqa: E731
-            for vals, solid in ((tmax, True), (tmin, False)):
-                for run in _runs(cxs, vals):
-                    pts = _smooth([(x, ty(v)) for x, v in run])
-                    if solid:
-                        d.line(pts, fill=BLACK, width=max(1, int(2 * s)), joint="curve")
-                    else:
-                        _dashed(d, pts, width=max(1, int(1.5 * s)))
-                for x, v in zip(cxs, vals):
-                    if v is None:
-                        continue
-                    y = ty(v)
-                    r = 2.3 * s
-                    d.ellipse([x - r, y - r, x + r, y + r], fill=BLACK if solid else WHITE, outline=BLACK)
-                    _halo(d, (x, y - Y(5) if solid else y + Y(5)), f"{v}°", F(9, solid), "mb" if solid else "mt")
-        for e, cx in zip(days, cxs):
-            _wx_icon(d, cx, Y(221), 6.5 * s, e.get("condition"), bool(e.get("storm")))
-            p = e.get("precip_prob")
-            d.text((cx, Y(239)), "--" if p is None else f"{p}%", font=F(9, True), fill=BLACK, anchor="mm")
-            uv = e.get("uv_max")
-            d.text((cx, Y(253)), "--" if uv is None else f"UV{uv}", font=F(9, True), fill=BLACK, anchor="mm")
+    # ---- column 3: next 7 days list
+    title = "PRÓXIMOS 7 DIAS"
+    d.text((c2 + X(10), Y(16)), title, font=F(10, True), fill=BLACK, anchor="lm")
+    d.text((c2 + X(10) + d.textlength(title + "  ", font=F(10, True)), Y(16)), "MÍN / MÁX · CHUVA",
+           font=F(9), fill=BLACK, anchor="lm")
+    rows = [e for e in days if e.get("temp_min") is not None and e.get("temp_max") is not None]
+    if rows:
+        wmin = min(e["temp_min"] for e in rows)
+        wmax = max(e["temp_max"] for e in rows)
+        span = max(1, wmax - wmin)
+        tr0, tr1 = c2 + X(114), c2 + X(184)
+        for i, e in enumerate(days):
+            y = Y(46) + Y(31) * i
+            d.text((c2 + X(10), y), f"{_dow(fc, i)} {(e.get('date') or '')[:2]}", font=F(12, True),
+                   fill=BLACK, anchor="lm")
+            _wx_icon(d, c2 + X(72), y, 7.5 * s, e.get("condition"), bool(e.get("storm")))
+            if e.get("temp_min") is None or e.get("temp_max") is None:
+                d.text((tr0, y), "--", font=F(12), fill=BLACK, anchor="lm")
+                continue
+            d.text((tr0 - X(5), y), f"{e['temp_min']}°", font=F(12), fill=BLACK, anchor="rm")
+            d.rounded_rectangle([tr0, y - Y(4), tr1, y + Y(4)], radius=4 * s, outline=BLACK, width=1)
+            a0 = tr0 + (e["temp_min"] - wmin) / span * (tr1 - tr0)
+            a1 = tr0 + (e["temp_max"] - wmin) / span * (tr1 - tr0)
+            d.rounded_rectangle([a0, y - Y(4), max(a1, a0 + X(4)), y + Y(4)], radius=4 * s, fill=BLACK)
+            d.text((tr1 + X(5), y), f"{e['temp_max']}°", font=F(12, True), fill=BLACK, anchor="lm")
+            if e.get("precip_prob") is not None:
+                d.text((width - X(8), y), f"{e['precip_prob']}%", font=F(11, True), fill=BLACK, anchor="rm")
+    else:
+        d.text(((c2 + width) / 2, Y(150)), "SEM DADOS", font=F(12, True), fill=BLACK, anchor="mm")
     return img.convert("1", dither=Image.Dither.NONE)
 
 

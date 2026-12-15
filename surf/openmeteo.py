@@ -39,7 +39,7 @@ TRAINS = {"swell": "swell_wave", "swell2": "secondary_swell_wave", "wind_wave": 
 MARINE_VARS = ",".join([f"{p}_{k}" for p in TRAINS.values() for k in ("height", "period", "direction")]
                        + ["wave_height", "sea_level_height_msl"])
 WIND_VARS = ("wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "pressure_msl")
-WX_HOURLY = ("temperature_2m", "weather_code", "relative_humidity_2m", "uv_index")
+WX_HOURLY = ("temperature_2m", "weather_code", "relative_humidity_2m", "uv_index", "precipitation_probability")
 DAILY_VARS = ("temperature_2m_max", "temperature_2m_min", "precipitation_probability_max",
               "weather_code", "wind_speed_10m_max", "wind_direction_10m_dominant",
               "uv_index_max", "relative_humidity_2m_mean")
@@ -218,7 +218,7 @@ def _blend_at(cols: dict[str, list], i: int, categorical: bool = False):
 
 def parse_weather(weather: dict) -> dict:
     """Hourly weather and the daily summary, ECMWF+GFS blended.
-    -> {"hourly": {ts: {"temp", "code", "rh", "uv"}},
+    -> {"hourly": {ts: {"temp", "code", "rh", "uv", "pp"}},
         "daily": [{"date", "tmax", "tmin", "rain", "code", "wind_kt", "wind_dir", "uv_max", "rh"}]}.
     Missing variables give empty/None fields."""
     weather = weather or {}
@@ -226,11 +226,12 @@ def parse_weather(weather: dict) -> dict:
     ts = hourly.get("time") or []
     temp, code = _pick(hourly, "temperature_2m"), _pick(hourly, "weather_code")
     rh, uv = _pick(hourly, "relative_humidity_2m"), _pick(hourly, "uv_index")
+    pp = _pick(hourly, "precipitation_probability")
     hours = {}
-    if temp or code or rh or uv:
+    if temp or code or rh or uv or pp:
         for i, t in enumerate(ts):
             hours[t] = {"temp": _blend_at(temp, i), "code": _blend_at(code, i, categorical=True),
-                        "rh": _blend_at(rh, i), "uv": _blend_at(uv, i)}
+                        "rh": _blend_at(rh, i), "uv": _blend_at(uv, i), "pp": _blend_at(pp, i)}
 
     daily = weather.get("daily") or {}
     dts = daily.get("time") or []

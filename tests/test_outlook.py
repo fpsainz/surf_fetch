@@ -26,11 +26,13 @@ def test_weather_now_day_and_night():
     lat, lon = SPOTS["morro-do-maluf"]["lat"], SPOTS["morro-do-maluf"]["lon"]
     assert Q.weather_now(w, NOW14, lat, lon, TZ) == {
         "temp_c": 27, "temp_min_c": 21, "temp_max_c": 30, "humidity_pct": 78,
-        "uv_index": 9, "uv_label": "M.ALTO", "condition": "SOL", "sunrise": "05:11", "sunset": "18:48"}
+        "uv_index": 9, "uv_label": "M.ALTO", "condition": "SOL", "desc": "POUCAS NUVENS",
+        "sunrise": "05:11", "sunset": "18:48"}
     night = NOW14.replace(hour=23)
     w = {"hourly": {int(night.timestamp()) // 3600 * 3600: {"temp": 24.0, "code": 0, "rh": 90, "uv": 0}}}
     n = Q.weather_now(w, night, lat, lon, TZ)
-    assert n["condition"] == "LIMPO" and n["uv_label"] == "BAIXO" and n["temp_min_c"] is None
+    assert n["condition"] == "LIMPO" and n["desc"] == "CÉU LIMPO" and n["uv_label"] == "BAIXO"
+    assert n["temp_min_c"] is None
     assert Q.weather_now(None, NOW14, lat, lon) is None
 
 

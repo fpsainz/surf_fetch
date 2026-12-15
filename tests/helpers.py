@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TZ = "America/Sao_Paulo"
 NOW = datetime(2026, 12, 14, 16, 28, tzinfo=ZoneInfo(TZ))  # inside the fixtures' first day
 # 14-day captures (Morro do Maluf point, taken 2026-12-14 ~23h, forecast_days=15,
+# hourly precipitation_probability merged in on 2026-12-15 for the same dates,
 # timezone=America/Sao_Paulo): MFWAM ends 2026-12-23 21h, GFS-Wave covers all.
 NOW14 = datetime(2026, 12, 15, 7, 40, tzinfo=ZoneInfo(TZ))
 EXTRA_KEYS = ("tide_trend", "best_window_today", "best_window_tomorrow",

@@ -38,11 +38,13 @@ def test_v5_output_with_14_days_is_under_budget(spot):
     assert len(raw) < 5500
     assert len(fc["daily_forecast"]) == 14 and fc["daily_forecast"][0]["date"] == "15/12"
     assert fc["weather_now"] == {"temp_c": 27, "temp_min_c": 26, "temp_max_c": 33, "humidity_pct": 86,
-                                 "uv_index": 1, "uv_label": "BAIXO", "condition": "NUBL",
+                                 "uv_index": 1, "uv_label": "BAIXO", "condition": "NUBL", "desc": "NUBLADO",
                                  # Quebra-Mar is ~0.1 deg further west: sunrise rounds 1 min later
                                  "sunrise": "05:12" if spot == "quebra-mar" else "05:11", "sunset": "18:48"}
     n = fc["next24"]
-    assert len(n["h"]) == len(n["score"]) == 8 and len(n["temp"]) == 24 and n["t0"] == fc["blocks"][0]["ts"]
+    assert len(n["h"]) == len(n["score"]) == len(n["rain"]) == 8 and len(n["temp"]) == 24
+    assert n["t0"] == fc["blocks"][0]["ts"] == fc["tide_24h"]["t0"]  # one time axis for waves and tide
+    assert n["rain"] == [14, 15, 53, 75, 72, 63, 51, 35]  # max hourly chance in each 3 h block
     assert len(fc["tide_24h"]["h_cm"]) == 25 and all(isinstance(v, int) for v in fc["tide_24h"]["h_cm"])
     worst = dict(fc, swell_alert={"date_label": "Qui 18/12", "days_away": 3, "ts": 1, "active": False,
                                   "h_min": 1.2, "h_max": 1.7, "period": 13, "direction_cardinal": "SSE",
@@ -253,9 +255,19 @@ def test_alert_on_both_surf_screens_not_on_weather():
     assert black(alert["forecast"], (370, 8, 780, 32)) > black(plain["forecast"], (370, 8, 780, 32)) + 4000
     band = (10, 47, 782, 69)  # 14-day screen: full-width alert band under the header
     assert black(alert["forecast_14d"], band) > black(plain["forecast_14d"], band) + 8000
-    thu = (39 + 2 * 53.4, 75, 39 + 3 * 53.4, 240)  # 3rd day (17/12): solid bar, warning, inverted date
-    assert black(alert["forecast_14d"], thu) > black(plain["forecast_14d"], thu) + 300
+    thu = (156, 239, 206, 256)  # 3rd day (17/12): inverted date under the axis
+    assert black(alert["forecast_14d"], thu) > black(plain["forecast_14d"], thu) + 200
     assert alert["weather"].tobytes() == plain["weather"].tobytes()  # weather screen has no surf
+
+
+def test_no_alert_leaves_the_top_clean():
+    fc = forecast("morro-do-maluf", days14=True)
+    assert fc["swell_alert"] is None
+    fr = render.frames(fc)
+    assert black(fr["forecast"], (360, 0, 600, 34)) == 0      # no pill, no "SEM ALERTA" text
+    assert black(fr["forecast_14d"], (10, 0, 360, 6)) == 0
+    fc["best_window_today"] = None                            # night run: still no pill
+    assert black(render.render_today(fc), (360, 0, 600, 34)) == 0
 
 
 def test_today_screen_keeps_only_discreet_temperature_and_shows_live():
@@ -271,23 +283,29 @@ def test_today_screen_keeps_only_discreet_temperature_and_shows_live():
     assert a.crop((10, 125, 345, 155)).tobytes() != c.crop((10, 125, 345, 155)).tobytes()
 
 
-def test_weather_screen_now_sun_and_outlook():
+def test_weather_screen_three_columns():
     fc = forecast("morro-do-maluf", days14=True)
     a = render.render_weather(fc)
+    px = a.convert("L").load()
+    assert all(px[262, y] == 0 for y in range(12, 260)) and all(px[530, y] == 0 for y in range(12, 260))
     fc["weather_now"].pop("sunrise"); fc["weather_now"].pop("sunset")
     b = render.render_weather(fc)
-    sunrow = (0, 238, 300, 262)
-    assert black(a, sunrow) > black(b, sunrow) + 100
-    fc["daily_forecast"] = []
+    sun = (130, 215, 260, 240)  # col 1, SOL cell of the 2x2 grid
+    assert black(a, sun) > black(b, sun) + 100
+    fc["next24"]["rain"] = [None] * 8
     c = render.render_weather(fc)
-    assert black(a, (330, 135, 792, 262)) > black(c, (330, 135, 792, 262)) + 2000
+    bars = (270, 150, 525, 237)  # col 2, rain bars in the lower half
+    assert black(b, bars) > black(c, bars) + 3000
+    fc["daily_forecast"] = []
+    d = render.render_weather(fc)
+    assert black(a, (535, 30, 792, 262)) > black(d, (535, 30, 792, 262)) + 2000
 
 
 def test_tide_area_is_dithered_25_percent():
     img = render.render_today(forecast("morro-do-maluf", days14=True)).convert("L")
     px = img.load()
-    # well under the curve, between labels: one black pixel per 2x2 cell
-    cell = [px[x, y] for x in range(600, 640) for y in range(236, 244)]
+    # under the tide curve, below the wave line: one black pixel per 2x2 cell
+    cell = [px[x, y] for x in range(600, 640) for y in range(206, 228)]
     assert 0.2 <= cell.count(0) / len(cell) <= 0.3
 
 
@@ -296,17 +314,17 @@ def test_tide_now_marker_moves_with_time():
     a = render.render_today(fc)
     fc["updated_ts"] += 6 * 3600
     b = render.render_today(fc)
-    tide = (384, 180, 792, 248)
-    assert a.crop(tide).tobytes() != b.crop(tide).tobytes()
+    chart = (400, 30, 792, 233)
+    assert a.crop(chart).tobytes() != b.crop(chart).tobytes()
 
 
-def test_good_blocks_are_filled_bars():
+def test_good_blocks_have_solid_markers():
     fc = forecast("morro-do-maluf", days14=True)
     a = render.render_today(fc)
     fc["next24"]["score"] = [7.0] * 8
     b = render.render_today(fc)
-    bars = (388, 95, 784, 150)
-    assert black(b, bars) > black(a, bars) + 1500
+    chart = (395, 60, 784, 230)
+    assert black(b, chart) > black(a, chart) + 150
 
 
 def test_wide_without_weather_or_series():
@@ -315,12 +333,3 @@ def test_wide_without_weather_or_series():
         fc.pop(k)
     for img in render.frames(fc).values():
         assert img.size == (792, 272)
-
-
-def test_no_alert_pill_points_to_best_day_when_today_has_no_window():
-    fc = forecast("morro-do-maluf", days14=True)
-    a = render.render_today(fc)
-    fc["best_window_today"] = None  # night run: the left box shows AMANHÃ
-    b = render.render_today(fc)
-    pill = (360, 6, 792, 34)
-    assert a.crop(pill).tobytes() != b.crop(pill).tobytes()
