@@ -24,7 +24,29 @@ h1{font-size:20px;margin:0 0 12px}
 .card img{display:block;max-width:100%;height:auto;image-rendering:pixelated;border:1px solid #000}
 .links{font-size:13px;margin-top:8px}.links a{margin-right:10px}
 footer{font-size:12px;color:#666;margin-top:16px}
+.status{font-size:12px;color:#555;margin:-6px 0 12px}
+.status ul{margin:4px 0 0;padding-left:18px;color:#8a4b00}
 """
+
+
+def status_html(outdir: Path) -> str:
+    """One discreet line from status.json (+ warnings list), empty if absent."""
+    try:
+        st = json.loads((outdir / "status.json").read_text())
+    except (OSError, ValueError):
+        return ""
+    last = (st.get("last_success") or "nunca")[:16].replace("T", " ")
+    gen = (st.get("generated") or "?")[:16].replace("T", " ")
+    warns = st.get("warnings") or []
+    line = f"última execução completa: {html.escape(last)} · gerado {html.escape(gen)}"
+    if st.get("run_url"):
+        line += f' · <a href="{html.escape(st["run_url"])}">execução</a>'
+    line += ' · <a href="status.json">status.json</a>'
+    if (outdir / "history" / "index.json").exists():
+        line += ' · <a href="history/index.json">histórico</a>'
+    items = "".join(f"<li>{html.escape(w)}</li>" for w in warns)
+    return f'<div class="status">{line}{f"<ul>{items}</ul>" if items else ""}</div>'
+
 
 
 def card(key: str, spot: dict, outdir: Path) -> str:
@@ -57,6 +79,7 @@ def main(outdir: Path = ROOT / "output", spots_file: Path = ROOT / "spots.json")
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>surf_fetch</title><style>{CSS}</style></head>
 <body><h1>surf_fetch: previsões</h1>
+{status_html(outdir)}
 <div class="grid">
 {body}
 </div>

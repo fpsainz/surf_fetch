@@ -1,0 +1,63 @@
+name: "🏄 Registro de sessão (calibração)"
+description: Anote o que você viu na água para calibrar o motor de previsão.
+title: "[surf-log] "
+labels: ["surf-log"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cada registro vira um ponto de comparação com o que o `surf_fetch` previu para o
+        mesmo pico e horário (histórico em `history/forecasts_AAAA-MM.jsonl` no Pages).
+        Use o horário **local (Brasília)** em que você olhou o mar.
+  - type: dropdown
+    id: spot
+    attributes:
+      label: Pico
+      options:
+        - quebra-mar
+        - morro-do-maluf
+    validations:
+      required: true
+  - type: input
+    id: datetime
+    attributes:
+      label: Data e hora (local)
+      description: "Formato AAAA-MM-DD HH:MM"
+      placeholder: "2026-12-15 07:30"
+    validations:
+      required: true
+  - type: input
+    id: size_m
+    attributes:
+      label: Tamanho visto (m)
+      description: "Altura da face na série. Um número (0.8) ou faixa (0.6-1.0). Referência: joelho ≈ 0.5, cintura ≈ 0.8-1.0, ombro ≈ 1.2-1.5, cabeça ≈ 1.7."
+      placeholder: "0.6-1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: score
+    attributes:
+      label: Nota pessoal (0 a 10)
+      description: "0-1 flat · 2-3 ruim · 4-5 regular · 6-7 bom · 8-10 clássico (mesma escala do display)"
+      options: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+    validations:
+      required: true
+  - type: checkboxes
+    id: conditions
+    attributes:
+      label: Condições (opcional)
+      options:
+        - label: liso / glass
+        - label: terral
+        - label: maral
+        - label: vento lateral
+        - label: mexido
+        - label: fechando
+        - label: crowd cheio
+  - type: input
+    id: note
+    attributes:
+      label: Observação curta
+      placeholder: "fechando na cheia, melhor no canto esquerdo"
+    validations:
+      required: false

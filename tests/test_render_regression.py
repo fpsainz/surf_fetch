@@ -1,0 +1,80 @@
+"""Visual regression: the e-ink frames rendered from the fixtures must not change
+by accident (font, Pillow/FreeType, layout constants).
+
+Golden data: tests/fixtures/render_golden.json (+ one golden PNG per case for
+eyeballing). After an INTENTIONAL layout change, refresh with:
+
+    UPDATE_GOLDEN=1 python -m pytest tests/test_render_regression.py
+
+Fonts are bundled in fonts/ (so the hash is machine-independent); the test is
+skipped only if they are missing or Pillow differs from the pinned version.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import PIL
+import pytest
+from PIL import Image, ImageChops
+
+from surf import render
+from tests.helpers import FX, forecast
+
+GOLDEN = FX / "render_golden.json"
+PINNED_PILLOW = "13.0.0"
+FONT = Path(render.__file__).resolve().parents[1] / "fonts" / "DejaVuSans-Bold.ttf"
+CASES = {
+    # name: (spot, size, mutate)
+    "quebra-mar_400x300": ("quebra-mar", (400, 300), None),
+    "morro-do-maluf_800x480": ("morro-do-maluf", (800, 480), None),
+    "morro-do-maluf_400x300_live": ("morro-do-maluf", (400, 300), "live"),
+}
+UPDATE = os.environ.get("UPDATE_GOLDEN") == "1"
+
+pytestmark = [
+    pytest.mark.skipif(not FONT.exists(), reason="bundled DejaVu fonts missing"),
+    pytest.mark.skipif(PIL.__version__ != PINNED_PILLOW,
+                       reason=f"render hash pinned to Pillow {PINNED_PILLOW}, found {PIL.__version__}"),
+]
+
+
+def frame(spot, size, mutate):
+    fc = forecast(spot)
+    if mutate == "live":
+        fc["blocks"][0]["live"] = True
+        fc["confidence"] = "ALTA"
+    return render.render(fc, *size)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_frame_matches_golden(name, tmp_path):
+    spot, size, mutate = CASES[name]
+    img = frame(spot, size, mutate)
+    data = render.to_bin(img)
+    digest = hashlib.sha256(data).hexdigest()
+    png = FX / f"golden_{name}.png"
+    golden = json.loads(GOLDEN.read_text()) if GOLDEN.exists() else {}
+
+    if UPDATE:
+        golden[name] = {"bytes": len(data), "sha256": digest, "pillow": PIL.__version__}
+        GOLDEN.write_text(json.dumps(golden, indent=1, sort_keys=True) + "\n")
+        img.save(png, optimize=True)
+        pytest.skip(f"golden updated for {name}")
+
+    assert name in golden, f"no golden for {name}: run with UPDATE_GOLDEN=1"
+    exp = golden[name]
+    assert len(data) == exp["bytes"] == (size[0] + 7) // 8 * size[1]
+    if digest != exp["sha256"]:
+        out = tmp_path / f"actual_{name}.png"
+        img.save(out)
+        diff = ImageChops.difference(img.convert("L"), Image.open(png).convert("L"))
+        changed = sum(1 for p in diff.getdata() if p)
+        pytest.fail(f"{name}: frame changed ({changed} pixels differ). actual: {out}, golden: {png}. "
+                    "If intentional: UPDATE_GOLDEN=1 python -m pytest tests/test_render_regression.py")
+
+
+def test_frame_is_deterministic():
+    a = render.to_bin(frame("quebra-mar", (400, 300), None))
+    b = render.to_bin(frame("quebra-mar", (400, 300), None))
+    assert a == b

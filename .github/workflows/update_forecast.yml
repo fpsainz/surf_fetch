@@ -31,9 +31,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      # >= v6.0.3 is required: this repository uses SHA-256 object format and
+      # older checkout versions init a SHA-1 repo ("couldn't find remote ref").
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -41,44 +43,30 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Ensure DejaVu fonts (frame layout is tuned for them)
-        run: |
-          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf || {
-            sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core; }
-
       - name: Tests (offline)
         run: python -m pytest -q
 
       - id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
-      - name: Restore last published files
-        # Pages deploys replace the whole site. Pulling the current files first
-        # means a spot whose fetch fails keeps serving its last good data
-        # (surf_fetch never overwrites a spot that failed).
-        env:
-          BASE_URL: ${{ steps.pages.outputs.base_url }}
-        run: |
-          for s in $(python -c "import json; print(' '.join(k for k in json.load(open('spots.json')) if not k.startswith('_')))"); do
-            mkdir -p "output/$s"
-            for f in forecast.json forecast.png forecast.bmp forecast.bin; do
-              curl -fsSL --retry 2 -o "output/$s/$f" "$BASE_URL/$s/$f" || rm -f "output/$s/$f"
-            done
-          done
+      - name: Restore last published state (spot files, status, full history)
+        # A Pages deploy replaces the whole site: pull back what must survive.
+        # Fails (and skips the deploy) if history can't be restored, so a
+        # truncated history is never published.
+        run: python scripts/pages.py restore --base-url "${{ steps.pages.outputs.base_url }}"
 
-      - name: Fetch forecasts
+      - name: Record run start
+        run: echo "RUN_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Fetch forecasts (Open-Meteo; Surfline stays available for manual runs)
         id: fetch
-        continue-on-error: true
-        run: python surf_fetch.py --all --render -v
+        continue-on-error: true   # a failed spot keeps its restored files; see status.json
+        run: python surf_fetch.py --all --provider openmeteo --render -v
 
-      - name: Warn on failed spots
-        if: steps.fetch.outcome == 'failure'
-        run: echo "::warning::At least one spot failed to fetch; its previously published files were kept."
+      - name: History, status.json and index.html
+        run: python scripts/pages.py finalize --run-start "$RUN_START"
 
-      - name: Build index.html
-        run: python scripts/build_index.py
-
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: output
 
@@ -90,4 +78,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

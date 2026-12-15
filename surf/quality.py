@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import model
+from . import model, sun
 
 # ----------------------------------------------------------------- constants
 SURF_RANGE = (0.8, 1.2)        # surf_min/max = H_eff * these (set-wave spread)
@@ -32,7 +32,8 @@ SUB_MIN_CAP = 2.5
 SLACK_M_PER_H = 0.04
 TREND_PT = {"RISING": "ENCHENDO", "FALLING": "VAZANDO", "SLACK": "PARADA"}
 WIND_PT = {"Offshore": "Terral", "Onshore": "Maral", "Cross-shore": "Lateral"}
-DAY_START_H, DAY_END_H = 6, 18  # daylight window search: hours 06..17 (ends by 18h)
+DAY_START_H, DAY_END_H = 6, 18  # fallback daylight (hours 06..17) when the spot has no lat/lon
+MIN_LIGHT_MIN = 30              # an hour counts as daylight if >= 30 min of it is in the light
 WINDOW_MAX_H, WINDOW_TOL = 4, 1.0
 # model agreement (EU vs US members): thresholds and labels
 CONF_DH_M, CONF_DT_S, CONF_DW_KT = 0.35, 3.0, 6.0
@@ -48,6 +49,8 @@ class Profile:
     sectors: list[tuple[float, float, float]] = field(default_factory=list)
     default_factor: float = 1.0
     ideal_tide: dict | None = None
+    lat: float | None = None
+    lon: float | None = None
 
     def attenuation(self, deg: float | None) -> float:
         """Directional factor. Sectors are inclusive integer-degree ranges
@@ -70,7 +73,7 @@ def profile_from_cfg(cfg: dict) -> Profile:
     return Profile(facing=cfg.get("facing"),
                    min_surfable_m=float(cfg.get("min_surfable_m", 0.3)),
                    sectors=sectors, default_factor=default,
-                   ideal_tide=cfg.get("ideal_tide"))
+                   ideal_tide=cfg.get("ideal_tide"), lat=cfg.get("lat"), lon=cfg.get("lon"))
 
 
 # ----------------------------------------------------------- physics pieces
@@ -366,15 +369,30 @@ def diagnosis(h: dict) -> str:
     return " • ".join(parts)
 
 
-def best_window(hours: list[dict], day: date, tz: str, now_ts: float | None = None) -> dict | None:
+def is_daylight_hour(ts: float, zone: ZoneInfo, lat: float | None, lon: float | None) -> bool:
+    """Hour [ts, ts+1h) is surfable light: >= MIN_LIGHT_MIN inside sunrise-20min..sunset+20min.
+    Without coordinates falls back to the fixed DAY_START_H..DAY_END_H."""
+    lt = datetime.fromtimestamp(ts, zone)
+    if lat is None or lon is None:
+        return DAY_START_H <= lt.hour < DAY_END_H
+    light = sun.daylight(lt.date(), lat, lon)
+    if not light:
+        return False
+    start, end = max(ts, light[0].timestamp()), min(ts + 3600, light[1].timestamp())
+    return end - start >= MIN_LIGHT_MIN * 60
+
+
+def best_window(hours: list[dict], day: date, tz: str, now_ts: float | None = None,
+                lat: float | None = None, lon: float | None = None) -> dict | None:
     """Best contiguous daylight window on `day`: grow around the peak hour while
-    neighbours stay within WINDOW_TOL of it, up to WINDOW_MAX_H hours."""
+    neighbours stay within WINDOW_TOL of it, up to WINDOW_MAX_H hours. Daylight comes
+    from the spot's sunrise/sunset (+-20 min civil twilight) when lat/lon are known."""
     zone = ZoneInfo(tz)
     floor = (now_ts // 3600) * 3600 if now_ts is not None else -math.inf
     cand = [h for h in sorted(hours, key=lambda h: h["ts"])
             if h["ts"] >= floor
-            and (lt := datetime.fromtimestamp(h["ts"], zone)).date() == day
-            and DAY_START_H <= lt.hour < DAY_END_H]
+            and datetime.fromtimestamp(h["ts"], zone).date() == day
+            and is_daylight_hour(h["ts"], zone, lat, lon)]
     if not cand:
         return None
     peak = max(range(len(cand)), key=lambda i: (cand[i]["score"], -i))
@@ -414,8 +432,8 @@ def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | 
     return {
         "hours": hours,
         "blocks": blocks_from_hours(hours, tz, prof.facing),
-        "best_window_today": best_window(hours, today, tz, now.timestamp()),
-        "best_window_tomorrow": best_window(hours, today + timedelta(days=1), tz),
+        "best_window_today": best_window(hours, today, tz, now.timestamp(), prof.lat, prof.lon),
+        "best_window_tomorrow": best_window(hours, today + timedelta(days=1), tz, None, prof.lat, prof.lon),
         "tide_trend": TREND_PT.get(trend_now) if trend_now else None,
         "live_wind_used": live_used,
     }

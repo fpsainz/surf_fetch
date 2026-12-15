@@ -7,11 +7,12 @@ a qualidade do surf, publica um `forecast.json` de ~2 KB por pico e já gera o f
 
 ```
 GitHub Actions (1h de dia / 3h de madrugada)
-  └─> surf_fetch.py --all --render
-        Surfline (primário, hoje bloqueado) ─┐
-        Open-Meteo MFWAM+WW3 / ECMWF+GFS ────┼─> quality ─> output/<pico>/forecast.json (~2 KB)
-        METAR SBST (vento ao vivo, ≤90 min) ─┤                              forecast.bin  (1bpp)
-        Maré harmônica Santos (FEMAR) ───────┘                              forecast.png/.bmp
+  └─> surf_fetch.py --all --provider openmeteo --render
+        Open-Meteo MFWAM+WW3 / ECMWF+GFS ────┐
+        METAR SBST (vento ao vivo, ≤90 min) ─┼─> quality ─> output/<pico>/forecast.json (~2 KB)
+        Maré harmônica Santos (FEMAR) ───────┤                              forecast.bin  (1bpp)
+        (Surfline só manual, via CLI) ·······┘                              forecast.png/.bmp
+  └─> status.json + history/forecasts_AAAA-MM.jsonl
   └─> GitHub Pages ──HTTP──> ESP32 (deep sleep)
 ```
 
@@ -29,6 +30,16 @@ python3 -m venv .venv
 .venv/bin/python surf_fetch.py --render --size 400x300   # também gera PNG/BMP/BIN
 
 .venv/bin/python -m pytest -q                        # testes (offline, usam fixtures)
+```
+
+As versões em `requirements.txt` são fixadas (`==`) porque o teste de regressão visual
+compara o hash do `.bin` e depende do Pillow exato. As fontes DejaVu vão junto no repo,
+em `fonts/` (licença em `fonts/LICENSE-DejaVu.txt`), então o frame sai idêntico em
+qualquer máquina. Mudou o layout de propósito ou atualizou o Pillow? Regere o golden e
+confira as imagens `tests/fixtures/golden_*.png` antes de commitar:
+
+```bash
+UPDATE_GOLDEN=1 .venv/bin/python -m pytest -q tests/test_render_regression.py
 ```
 
 Cada pico grava em `output/<chave>/` (`forecast.json`, `.png`, `.bmp`, `.bin`).
@@ -96,7 +107,12 @@ módulo para calibrar sem mexer na lógica.
 6. **Maré:** interpolação na série horária. Tendência `ENCHENDO`/`VAZANDO`/`PARADA`
    (|Δ| < 4 cm/h). Dentro de `ideal_tide` vale 1.0, caindo linearmente até 0 a 50 cm fora
    da faixa. Tendência contrária à preferida multiplica por 0.8; maré parada, por 0.9.
-7. **Melhores horários:** entre 06h e 18h, de hoje (só horas ainda por vir) e de amanhã.
+7. **Melhores horários:** só horas com luz, de hoje (só horas ainda por vir) e de amanhã.
+   A janela vem do nascer e do pôr do sol calculados para a lat/lon de cada pico
+   (`surf/sun.py`, equação da NOAA, diferença de ~1 min para a biblioteca `astral`),
+   com 20 min de crepúsculo civil antes e depois. Uma hora conta se tiver pelo menos
+   30 min dentro dessa janela: em dezembro vai de 05h a 18h e em junho de 06h a 17h.
+   Sem coordenadas, vale o antigo intervalo fixo de 06h a 18h.
    O motor parte da hora de maior nota e cresce para os lados enquanto os vizinhos
    estiverem a até 1 ponto dela, com no máximo 4 h. Diagnóstico gerado a partir da hora
    de pico, ex.: `Swell SSE 8s • Lateral 2kt • Maré enchendo`.
@@ -274,6 +290,17 @@ O workflow [.github/workflows/update_forecast.yml](.github/workflows/update_fore
 coleta, renderiza e publica no Pages. A pasta `output/` **não** é commitada (está no
 `.gitignore`): ela vai como artifact do Pages.
 
+### Por que o workflow falhava
+O repositório usa o **formato de objetos SHA-256** (`git init --object-format=sha256`).
+O `actions/checkout@v4` sempre inicializava um repositório SHA-1 e o fetch quebrava com
+`couldn't find remote ref`, antes mesmo de chegar ao `configure-pages`. O suporte a
+SHA-256 entrou no `actions/checkout` v6.0.3, e o workflow agora usa `@v7`. As demais
+actions também foram para as versões com node24 (`setup-python@v7`,
+`configure-pages@v6`, `upload-pages-artifact@v5`, `deploy-pages@v5`).
+
+Se o checkout voltar a falhar, a alternativa é trocar o passo por um
+`git clone --depth 1` manual. O Git do runner já entende SHA-256.
+
 ### Ativação (uma vez)
 1. Crie o repositório no GitHub e faça push da branch `main`.
 2. **Settings → Pages → Build and deployment → Source: _GitHub Actions_.**
@@ -299,18 +326,80 @@ coleta, renderiza e publica no Pages. A pasta `output/` **não** é commitada (e
   ~550 min/mês, dentro dos 2 000 do plano grátis.
 
 ### O que o job faz
-1. Instala as dependências, garante as fontes DejaVu (o layout é calibrado para elas) e
-   roda os testes offline. Se algum teste falhar, nada é publicado.
-2. **Restaura a última publicação:** baixa do Pages os arquivos atuais de cada pico.
+1. Instala as dependências fixadas e roda os testes offline, incluindo a regressão
+   visual. Se algum teste falhar, nada é publicado.
+2. **`python scripts/pages.py restore`** baixa do Pages publicado os arquivos de cada
+   pico, o `status.json`, o `history/index.json` e todos os meses de histórico listados.
    Como o deploy via artifact substitui o site inteiro, é isso que permite que um pico
    que falhou continue servindo o último dado válido, já que o `surf_fetch` não
    sobrescreve um pico com falha. O ESP32 percebe o atraso pelo `updated_ts`.
-3. `python surf_fetch.py --all --render -v`. Se algum pico falhar, o job segue e deixa
-   um *warning* na execução, em vez de derrubar a publicação dos outros.
-4. `python scripts/build_index.py` gera um `index.html` leve com os frames lado a lado e
-   links para JSON, BIN, PNG e BMP.
+   - Na primeira execução, um 404 é tratado como "site vazio".
+   - Erro de rede ao restaurar o **histórico** aborta o job, para não publicar um site
+     que apagaria meses acumulados.
+   - Erro ao restaurar um arquivo de pico só gera aviso.
+3. `python surf_fetch.py --all --provider openmeteo --render -v`. O Surfline saiu do
+   agendamento porque devolve 403 do Cloudflare em toda execução; continua disponível
+   na CLI para uso manual. Se algum pico falhar, o job segue, e o passo seguinte
+   registra a falha.
+4. **`python scripts/pages.py finalize`** anexa uma linha por pico ao histórico do mês,
+   escreve o `status.json`, gera o `index.html` (via `scripts/build_index.py`) e emite
+   `::warning::` na execução para cada alerta.
 5. `upload-pages-artifact` publica `output/`, e o job `deploy` usa `deploy-pages` no
    environment `github-pages`.
+
+O histórico e o status vivem **só no site publicado**: nenhum commit é feito na `main`
+(nem em outra branch). Assim o repositório não cresce, o cron não gera ruído no git e
+não há push a partir do runner, o que também evita qualquer atrito com o formato SHA-256.
+O custo: se o Pages for desativado ou o site apagado, o histórico se perde. Para guardar
+um backup, baixe os `.jsonl` de vez em quando.
+
+### `status.json`
+```json
+{
+  "generated_ts": 1765740900, "generated": "2026-12-14T16:35:00-03:00",
+  "last_success_ts": 1765740900, "last_success": "2026-12-14T16:35:00-03:00",
+  "run_url": "https://github.com/<usuario>/<repo>/actions/runs/…",
+  "spots": {
+    "morro-do-maluf": {"ok_this_run": true, "consecutive_failures": 0,
+                       "last_ok_ts": 1765740880, "updated": "…", "age_min": 0,
+                       "source": "OPEN_METEO", "confidence": "MEDIA",
+                       "wind_source": "METAR_SBST"}
+  },
+  "warnings": []
+}
+```
+- `last_success_ts` só avança quando **todos** os picos foram coletados na execução.
+- Os avisos cobrem três casos:
+  - dado com mais de 180 min;
+  - pico sem dado nenhum;
+  - coleta que falhou nesta execução, com a contagem a partir de 3 falhas seguidas.
+- O `index.html` mostra uma linha discreta no topo com a última execução completa, a
+  hora de geração, o link da execução, os links para `status.json` e para o histórico,
+  e os avisos, se houver.
+
+### Histórico de previsões (ciclo de calibração)
+`output/history/forecasts_AAAA-MM.jsonl` (mês no fuso de Brasília) recebe uma linha
+JSON compacta por pico a cada execução bem-sucedida, com cerca de 500 bytes. As chaves da
+linha são:
+- `run` e `spot`: hora da execução (unix) e pico;
+- `upd`: o `updated_ts` da previsão;
+- `src`, `conf`, `wind`, `tide`: fonte, confiança, fonte do vento e fonte da maré;
+- `b`: os 4 blocos de 3 h;
+- `best`: melhores janelas de hoje e amanhã, como `[janela, nota, rating]`;
+- `tides`: os extremos de maré, como `[ts, tipo, h]`.
+
+Cada bloco de `b` é uma lista de colunas, na ordem descrita em `history/index.json`:
+`ts, h_min, h_max, period, swell_dir, wind_kt, wind_dir, wind_type, score, confidence`.
+Esse índice também lista os arquivos mensais existentes. São ~18 execuções × 2 picos
+× 31 dias, o que dá ≈ 0,6 MB/mês.
+
+Para registrar o que você viu na água, use o formulário **Issues → New issue → Surf log**
+(`.github/ISSUE_TEMPLATE/surf_log.yml`). Ele pede pico, data e hora, tamanho visto (m),
+nota de 0 a 10, condições (vento, maré, crowd…) e uma observação curta, e marca a issue
+com o label `surf-log`. Crie esse label uma vez em **Issues → Labels**; se ele não
+existir, o GitHub simplesmente não o aplica. Cruzando essas issues com o `.jsonl` do mês
+dá para medir o erro do motor por pico e ajustar `directional_attenuation`,
+`min_surfable_m` e `ideal_tide` com base em dados.
 
 ### URLs publicadas
 ```
@@ -318,6 +407,9 @@ https://<usuario>.github.io/<repo>/                              página de visu
 https://<usuario>.github.io/<repo>/<pico>/forecast.json          dados (schema v3, ~2 KB)
 https://<usuario>.github.io/<repo>/<pico>/forecast.bin           framebuffer 400x300 1bpp (15 000 bytes)
 https://<usuario>.github.io/<repo>/<pico>/forecast.png | .bmp    imagem do frame
+https://<usuario>.github.io/<repo>/status.json                    saúde da coleta
+https://<usuario>.github.io/<repo>/history/index.json             meses disponíveis + colunas
+https://<usuario>.github.io/<repo>/history/forecasts_AAAA-MM.jsonl histórico do mês
 ```
 `<pico>` é a chave no `spots.json`: `quebra-mar` ou `morro-do-maluf`. O GitHub Pages
 serve com cache de ~10 min (`Cache-Control: max-age=600`), o que é irrelevante para um
@@ -344,9 +436,14 @@ surf/model.py        cardinais, offshore/onshore, extremos de maré, JSON final
 surf/quality.py      motor de qualidade: altura efetiva, energia, limpeza, nota, melhores horários
 surf/tides.py        maré harmônica de Santos (Torre Grande/FEMAR) + barômetro inverso
 surf/metar.py        vento real SBST com trava de frescor
+surf/sun.py          nascer/pôr do sol por lat/lon (janela diurna dos melhores horários)
 surf/render.py       frame 1-bit PNG/BMP/BIN (Pillow)
-scripts/build_index.py  index.html de visualização para o Pages
+scripts/build_index.py  index.html de visualização para o Pages (com linha de status)
+scripts/pages.py     restore do site anterior + histórico JSONL + status.json
+fonts/               DejaVu Sans embarcada (frame idêntico em qualquer máquina)
 .github/workflows/update_forecast.yml  coleta agendada + deploy no GitHub Pages
-tests/               pytest (fixtures reais Open-Meteo/METAR, sintéticas Surfline, tábua DHN)
+.github/ISSUE_TEMPLATE/surf_log.yml     formulário de observação na água (calibração)
+tests/               pytest (fixtures reais Open-Meteo/METAR, sintéticas Surfline, tábua DHN,
+                     golden do render em tests/fixtures/render_golden.json)
 output/<pico>/       artefatos gerados (gitignored)
 ```

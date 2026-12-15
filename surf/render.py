@@ -17,9 +17,12 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 BLACK, WHITE = 0, 255
+# Bundled DejaVu 2.37 first: identical frames on every machine (the render
+# regression test hashes them). System copies are only a fallback.
+FONT_DIR = Path(__file__).resolve().parents[1] / "fonts"
 FONT_PATHS = {
-    True: ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "DejaVuSans-Bold.ttf"],
-    False: ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "DejaVuSans.ttf"],
+    True: [str(FONT_DIR / "DejaVuSans-Bold.ttf"), "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
+    False: [str(FONT_DIR / "DejaVuSans.ttf"), "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
 }
 WIND_SHORT = {"Offshore": "OFF", "Cross-shore": "CROSS", "Onshore": "ON"}
 

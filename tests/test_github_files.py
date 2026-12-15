@@ -1,0 +1,42 @@
+"""Static checks of the GitHub config files (no network)."""
+import json
+
+import pytest
+
+from tests.helpers import ROOT
+
+yaml = pytest.importorskip("yaml")
+
+
+def load(rel):
+    return yaml.safe_load((ROOT / rel).read_text())
+
+
+def test_workflow_shape():
+    w = load(".github/workflows/update_forecast.yml")
+    on = w.get("on", w.get(True))  # PyYAML reads `on:` as True
+    assert [c["cron"] for c in on["schedule"]] == ["15 9-23,0 * * *", "15 3,6 * * *"]
+    assert "workflow_dispatch" in on and on["push"]["branches"] == ["main"]
+    assert w["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
+    assert w["concurrency"] == {"group": "pages", "cancel-in-progress": False}
+    steps = w["jobs"]["build"]["steps"]
+    uses = [s.get("uses") for s in steps if s.get("uses")]
+    assert uses[0] == "actions/checkout@v7"  # >= v6.0.3 needed for SHA-256 repos
+    runs = " ".join(s.get("run", "") for s in steps)
+    assert "--provider openmeteo" in runs and "scripts/pages.py restore" in runs and "finalize" in runs
+    assert w["jobs"]["deploy"]["needs"] == "build"
+    assert w["jobs"]["deploy"]["steps"][0]["uses"].startswith("actions/deploy-pages@")
+
+
+def test_issue_form():
+    f = load(".github/ISSUE_TEMPLATE/surf_log.yml")
+    assert f["labels"] == ["surf-log"]
+    by_id = {b["id"]: b for b in f["body"] if "id" in b}
+    assert set(by_id) >= {"spot", "datetime", "size_m", "score", "note"}
+    spots = [k for k in json.loads((ROOT / "spots.json").read_text()) if not k.startswith("_")]
+    assert by_id["spot"]["attributes"]["options"] == spots
+    assert by_id["score"]["attributes"]["options"] == [str(i) for i in range(11)]
+    for k in ("spot", "datetime", "size_m", "score"):
+        assert by_id[k]["validations"]["required"] is True
+    for b in f["body"]:
+        assert b["type"] in {"markdown", "input", "textarea", "dropdown", "checkboxes"}
