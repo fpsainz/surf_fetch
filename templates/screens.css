@@ -20,15 +20,16 @@ svg .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoi
 .sub { font-weight: 600; font-size: 11px; line-height: 14px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .kicker { font-weight: 700; font-size: 10px; letter-spacing: 0.08em; }
 .tag { background: #000; color: #fff; font-size: 9px; font-weight: 700; padding: 1px 3px; letter-spacing: 0.05em; }
+.hdr { position: absolute; left: 12px; top: 6px; }   /* same (x, y) on the 3 screens */
+.pager { position: absolute; right: 12px; top: 12px; }  /* page indicator ● ○ ○ */
 .legend { position: absolute; display: flex; gap: 12px; align-items: center; font-weight: 600; font-size: 10px; }
 .legend span { display: flex; align-items: center; gap: 4px; }
 .alert { position: absolute; display: flex; align-items: center; justify-content: center; gap: 8px;
          background: #000; color: #fff; font-weight: 700; white-space: nowrap; }
 
 /* ---------- 1. surf today: now + 3 periods | focus day 06h-21h ---------- */
-.today .left { position: absolute; left: 0; top: 0; width: 360px; height: 272px; padding: 6px 0 10px 12px;
+.today .left { position: absolute; left: 0; top: 0; width: 360px; height: 272px; padding: 47px 0 10px 12px;
                display: flex; flex-direction: column; }
-.today .left .name { width: 340px; }
 .today .kicker { margin-top: 8px; }
 .today .now { display: flex; align-items: center; justify-content: space-between; width: 340px; }
 .today .hero { font-weight: 700; font-size: 54px; line-height: 56px; letter-spacing: -0.02em; width: 222px; }
@@ -50,23 +51,20 @@ svg .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoi
 .per .pc { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-weight: 700; font-size: 9px; white-space: nowrap; }
 .per .pw { font-weight: 600; font-size: 9.5px; margin-top: 5px; }
 .today .right { position: absolute; left: 368px; top: 0; width: 424px; height: 272px; }
-.today .alert { left: 0; right: 8px; top: 7px; height: 26px; border-radius: 13px; font-size: 13px; padding: 0 10px; }
-.today .legend { right: 12px; }
+.today .alert { left: 0; right: 44px; top: 7px; height: 26px; border-radius: 13px; font-size: 13px; padding: 0 10px; }
+.today .legend { right: 48px; }
 .today .dayhead { position: absolute; left: 8px; font-weight: 700; font-size: 10px; letter-spacing: 0.03em; line-height: 14px; }
 
 /* ---------- 2. surf 14 days ---------- */
-.d14 .hdr { position: absolute; left: 12px; top: 6px; width: 440px; }
-.d14 .legend { right: 12px; top: 11px; }
+.d14 .legend { right: 48px; top: 11px; }
 .d14 .alert { left: 8px; right: 8px; top: 46px; height: 24px; border-radius: 12px; font-size: 14px; }
 
 /* ---------- 3. weather, 3 columns ---------- */
 .wx .rule { position: absolute; top: 10px; height: 252px; width: 1px; background: #000; }
 .wx h2 { position: absolute; top: 10px; font-weight: 700; font-size: 10px; letter-spacing: 0.06em; white-space: nowrap; }
 .wx h2 small { font-weight: 600; font-size: 9px; letter-spacing: 0.02em; margin-left: 6px; }
-.wx .c1 { position: absolute; left: 0; top: 0; width: 262px; height: 272px; padding: 7px 10px 0 12px; }
-.wx .c1 .name { font-size: 20px; line-height: 23px; width: 240px; }
-.wx .c1 .sub { font-size: 10px; }
-.wx .nowrow { display: flex; align-items: center; gap: 10px; margin-top: 8px; height: 82px; }
+.wx .c1 { position: absolute; left: 0; top: 0; width: 262px; height: 272px; padding: 47px 10px 0 12px; }
+.wx .nowrow { display: flex; align-items: center; gap: 10px; margin-top: 3px; height: 82px; }
 .wx .nowrow .txt { display: flex; flex-direction: column; min-width: 0; }
 .wx .temp { font-weight: 700; font-size: 46px; line-height: 46px; letter-spacing: -0.03em; }
 .wx .desc { font-weight: 700; font-size: 12px; margin-top: 4px; width: 172px; }

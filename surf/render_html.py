@@ -196,6 +196,20 @@ def _legend(items: list[tuple[str, str]], style: str) -> str:
     return f'<div class="legend" style="{style}">{"".join(out)}</div>'
 
 
+def _header(fc: dict, sub: str, width: int) -> str:
+    """Spot name + subtitle at the same (x, y) on every screen (sub is HTML)."""
+    return (f'<div class="hdr" style="width:{width}px"><div class="name fit">{e(fc.get("spot", "?"))}</div>'
+            f'<div class="sub">{sub}</div></div>')
+
+
+def _pager(screen: str) -> str:
+    """Page indicator in the top-right corner: ● ○ ○ / ○ ● ○ / ○ ○ ●."""
+    k = SCREENS.index(screen)
+    dots = "".join(f'<circle cx="{3.5 + i * 9.5}" cy="4" r="{2.6 if i == k else 2.3}" '
+                   + ('fill="#000"/>' if i == k else 'fill="none" stroke="#000" stroke-width="1"/>') for i in range(3))
+    return f'<svg class="pager" width="27" height="8" viewBox="0 0 27 8">{dots}</svg>'
+
+
 def _alert(a: dict, extra: str = "") -> str:
     return f'<div class="alert">{warn_svg()}<span class="fit">{e(R._alert_text(a) + extra)}</span></div>'
 
@@ -387,8 +401,8 @@ def screen_forecast(fc: dict) -> str:
     src = "SL" if fc.get("source") == "surfline" else "OM"
     temp = f"{wn['temp_c']}°C" if wn.get("temp_c") is not None else ""
     sub = " · ".join(t for t in (R._updated_label(fc), src, temp) if t)
-    left = [f'<div class="name fit">{e(fc.get("spot", "?"))}</div>',
-            f'<div class="sub"><span>{e(sub)}</span>{conf_svg(fc.get("confidence"))}</div>']
+    left = []
+    hdr = _header(fc, f'<span>{e(sub)}</span>{conf_svg(fc.get("confidence"))}', 340)
     blocks = fc.get("blocks") or []
     b = blocks[0] if blocks else {}
     if b:
@@ -431,7 +445,8 @@ def screen_forecast(fc: dict) -> str:
              f'<div class="dayhead" style="top:{40 if a else 10}px">{e(head)}</div>']
     if a:
         right.append(_alert(a))
-    return f'<div class="left">{"".join(left)}</div><div class="right">{"".join(right)}</div>'
+    return (f'{hdr}<div class="left">{"".join(left)}</div><div class="right">{"".join(right)}</div>'
+            + _pager("forecast"))
 
 
 R_PERIODS = (("MANHÃ", 6, 11), ("TARDE", 12, 16), ("FIM DE TARDE", 17, 19))
@@ -452,8 +467,10 @@ def _chart_14d(fc: dict, days: list, a: dict | None) -> str:
     waves = [d.get("surf_max") for d in days]
     wtop = max([v for v in waves if v is not None] + [1.0]) * 1.05
     wy = lambda v: base - v / wtop * (base - T - 52)  # noqa: E731
+    guides = []
     for mark in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0):
         if mark <= wtop:
+            guides.append(int(wy(mark)) + 0.5)
             out.append(_hline(x0, x1, wy(mark), dash="1 3"))
             out.append(_ctext(x0 - 7, wy(mark), f"{mark:.1f}m", 9, "end"))
     out.append(_hline(x0 - 4, x1, base))
@@ -471,6 +488,16 @@ def _chart_14d(fc: dict, days: list, a: dict | None) -> str:
                 out.append(f'<circle cx="{n(x)}" cy="{n(ty(t))}" r="2.5" fill="#fff" stroke="#000" stroke-width="1"/>')
                 out.append(_text(x, ty(t) - 5, f"{t}°", 10, cls="halo"))
 
+    # week 1 | week 2: a faint dotted divider between day 7 and day 8
+    if len(days) > 7:
+        xs = int(x0 + 7 * cw) + 0.5
+        out.append(f'<line class="crisp" x1="{xs}" y1="{T + 4}" x2="{xs}" y2="257" stroke="#000" '
+                   'stroke-width="1" stroke-dasharray="1 4"/>')
+    for run in R._runs(cxs, waves):
+        pts = [(x, wy(v)) for x, v in run]
+        if len(pts) > 1:  # volume: the same 25% pattern as the tide, down to the axis
+            out.append(f'<path class="crisp" d="{_path(pts)} L{n(pts[-1][0])} {base} L{n(pts[0][0])} {base} Z" '
+                       'fill="url(#d25w)"/>')
     for run in R._runs(cxs, waves):
         out.append(f'<path d="{_path([(x, wy(v)) for x, v in run])}" fill="none" stroke="#000" stroke-width="3" '
                    'stroke-linejoin="round" stroke-linecap="round"/>')
@@ -485,14 +512,22 @@ def _chart_14d(fc: dict, days: list, a: dict | None) -> str:
             if is_alert:
                 out.append(f'<circle cx="{n(x)}" cy="{n(y)}" r="{r + 2.5}" fill="#fff" stroke="#000" stroke-width="2"/>')
             out.append(f'<circle cx="{n(x)}" cy="{n(y)}" r="{r}" fill="#000"/>')
-            out.append(_text(x, y - r - (6 if is_alert else 4), f"{v:.1f}m", 10, cls="halo"))
+            lb = y - r - (6 if is_alert else 4)  # label baseline
+            for gy in guides:  # never let a dotted guide run through the digits
+                if lb - CAP * 10 - 2 <= gy <= lb + 2:
+                    lb = gy - 3
+            out.append(_text(x, lb, f"{v:.1f}m", 10, cls="halo"))
         card = d.get("swell_card")
         if card in R.CARD_DEG:
             out.append(f'<g color="#000">{arrow_g(x, 211, 7.5, R.CARD_DEG[card], 2)}</g>')
         dp = " ".join(t for t in (card or "", f"{d['period']}s" if d.get("period") else "") if t)
         if dp:
             out.append(_ctext(x, 230, dp, 10 if len(dp) <= 7 else 9, weight=700))
-        lab = f"{R._dow(fc, i)} {(d.get('date') or '')[:2]}"
+        dow = R._dow(fc, i)
+        lab = f"{dow} {(d.get('date') or '')[:2]}"
+        if not is_alert and dow in ("Sáb", "Dom"):  # weekend: thin outline around the date
+            out.append(f'<rect class="weekend" x="{n(x - cw / 2 + 3.5)}" y="240.5" width="{n(cw - 7)}" height="14" '
+                       'rx="7" fill="none" stroke="#000" stroke-width="1"/>')
         if is_alert:
             out.append(f'<rect x="{n(x - cw / 2 + 3)}" y="240" width="{n(cw - 6)}" height="15" rx="7.5" fill="#000"/>')
             out.append(f'<g fill="#fff">{_ctext(x, 247.5, lab, 10, weight=700)}</g>')
@@ -504,14 +539,13 @@ def _chart_14d(fc: dict, days: list, a: dict | None) -> str:
 def screen_14d(fc: dict) -> str:
     a = fc.get("swell_alert")
     days = (fc.get("daily_forecast") or [])[:14]
-    hdr = (f'<div class="hdr"><div class="name fit">{e(fc.get("spot", "?"))}</div>'
-           f'<div class="sub"><span>SURF 14 DIAS · {e(R._updated_label(fc))}</span></div></div>')
+    hdr = _header(fc, f'<span>SURF 14 DIAS · {e(R._updated_label(fc))}</span>', 440)
     parts = [_chart_14d(fc, days, a), hdr,
              _legend([("Onda (m)", "solid"), ("Temp máx (°C)", "dashed")], "")]
     if a:
         conf = f" • conf. {a['confidence']}" if a.get("confidence") else ""
         parts.append(_alert(a, conf))
-    return "".join(parts)
+    return "".join(parts) + _pager("forecast_14d")
 
 
 # ---------------------------------------------------------------- 3. weather
@@ -565,8 +599,7 @@ def screen_weather(fc: dict) -> str:
     wn = fc.get("weather_now") or {}
     parts = ['<div class="rule" style="left:262px"></div><div class="rule" style="left:530px"></div>']
     # column 1: now
-    c1 = [f'<div class="name fit">{e(fc.get("spot", "?"))}</div>',
-          f'<div class="sub">TEMPO · {e(R._updated_label(fc))}</div>']
+    c1 = []
     if any(v is not None for v in wn.values()):
         t = "--" if wn.get("temp_c") is None else f"{wn['temp_c']}°C"
         mm = (f"Mín {wn['temp_min_c']}° / Máx {wn['temp_max_c']}°"
@@ -623,7 +656,8 @@ def screen_weather(fc: dict) -> str:
     else:
         c3.append('<div class="none" style="left:0;width:261px;top:143px">SEM DADOS</div>')
     parts.append(f'<div class="c3">{"".join(c3)}</div>')
-    return "".join(parts)
+    hdr = _header(fc, f'TEMPO · {e(R._updated_label(fc))}', 240)
+    return "".join(parts) + hdr + _pager("weather")
 
 
 # ---------------------------------------------------------------- pages

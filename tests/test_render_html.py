@@ -211,7 +211,7 @@ def test_tide_fill_is_exactly_25_percent(maluf):
 
 
 def test_no_alert_top_is_clean_and_alert_is_drawn(chromium, maluf):
-    assert black(maluf["forecast"], (480, 0, 620, 32)) == 0  # left of it: the "HOJE · 06h–21h" label
+    assert black(maluf["forecast"], (480, 0, 585, 32)) == 0  # between the "HOJE · 06h–21h" label and the legend
     assert black(maluf["forecast_14d"], (8, 46, 784, 52)) == 0
     alert = H.frames(fc14(alert=True), chromium)
     assert black(alert["forecast"], (370, 8, 780, 32)) > 5000
@@ -262,3 +262,43 @@ def test_frames_match_golden(case, chromium, tmp_path):
             img.save(out)
             pytest.fail(f"{case}/{stem}: {changed} pixels differ (> {HTML_TOLERANCE:.1%}). actual: {out}, "
                         f"golden: {png}. If intentional: UPDATE_GOLDEN=1 python -m pytest tests/test_render_html.py")
+
+
+# ---------------------------------------------------------------- shared header / screen 2 polish
+def test_same_header_and_page_indicator_on_every_screen():
+    for i, (screen, html) in enumerate(pages(fc14(alert=True)).items()):
+        assert html.count('<div class="hdr"') == 1 and ">Morro do Maluf</div>" in html
+        dots = re.search(r'<svg class="pager".*?</svg>', html).group(0)
+        filled = [m.start() for m in re.finditer(r'fill="#000"', dots)]
+        assert len(filled) == 1 and dots.count('fill="none"') == 2
+        assert dots.index('fill="#000"') > (dots.index('fill="none"') if i else -1)  # ● ○ ○ / ○ ● ○ / ○ ○ ●
+
+
+def test_14d_wave_area_weekends_and_week_divider():
+    fc = fc14()
+    html = H.page("forecast_14d", fc)
+    assert html.count('fill="url(#d25w)"') == 1               # 25% volume under the wave line
+    weekend = [H.R._dow(fc, i) in ("Sáb", "Dom") for i in range(14)]
+    assert html.count('class="weekend"') == sum(weekend) == 4  # Sáb 19, Dom 20, Sáb 26, Dom 27
+    assert html.count('stroke-dasharray="1 4"') == 1           # week 1 | week 2
+    fc["swell_alert"] = dict(ALERT, date_label="Sáb 19/12")    # an alert day keeps the black pill
+    assert H.page("forecast_14d", fc).count('class="weekend"') == 3
+
+
+def test_14d_labels_never_sit_on_a_guide():
+    fc = fc14()
+    for d, v in zip(fc["daily_forecast"], (0.4, 0.45, 0.5, 0.55, 0.3, 0.35) * 3):
+        d["surf_max"] = v
+    html = H.page("forecast_14d", fc)
+    guides = [float(y) for y in re.findall(r'<line class="crisp" x1="[\d.]+" y1="([\d.]+)" x2="[\d.]+" y2="\1" '
+                                           r'stroke="#000" stroke-width="1" stroke-dasharray="1 3"', html)]
+    labels = [float(y) for y in re.findall(r'<text x="[\d.]+" y="([\d.]+)" font-size="10" text-anchor="middle" '
+                                           r'class="halo">\d\.\dm<', html)]
+    assert guides and len(labels) == 14
+    for base in labels:
+        assert all(not (base - H.CAP * 10 - 2 <= g <= base + 2) for g in guides)
+
+
+def test_name_row_is_pixel_identical_across_screens(maluf):
+    rows = [maluf[s].crop((0, 0, 250, 33)).tobytes() for s in H.SCREENS]
+    assert rows[0] == rows[1] == rows[2]

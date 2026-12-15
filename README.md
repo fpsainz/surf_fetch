@@ -459,6 +459,11 @@ não mostra onda nem maré.
 **Regra do alerta (telas 1 e 2):** a faixa/pílula de alerta de swell só aparece quando
 `swell_alert` não é `null`. Sem alerta, o topo fica limpo: não há texto de "sem alerta".
 
+**Comum às 3 telas:** nome do pico e subtítulo na **mesma posição** (12, 6) em todas
+(um teste confere que a linha do nome sai idêntica pixel a pixel). No canto superior
+direito fica o **indicador de página**: `● ○ ○` (surf hoje), `○ ● ○` (14 dias) e
+`○ ○ ●` (tempo).
+
 **Tela 1: Surf hoje (`forecast.bin`), 792x272**, no estilo do Waves:
 1. **Cabeçalho:** nome do pico, dia e hora da coleta, fonte, a **temperatura atual
    discreta** (`27°C`) e `CONF ●●○`; à direita, a pílula preta do alerta, se houver.
@@ -497,13 +502,17 @@ não mostra onda nem maré.
 2. **Faixa de alerta de swell** em toda a largura, **só quando há alerta**: preta, com
    aviso, data, prazo, ondulação, rating e confiança.
 3. **Gráfico de linhas ao longo dos 14 dias:**
-   - **Onda:** linha sólida grossa do `surf_max` com círculos e o valor (`0.9m`) sobre
-     cada ponto, com halo. O **dia do alerta** ganha um círculo maior com anel e a data
+   - **Onda:** linha sólida grossa do `surf_max`, com a área até o eixo no mesmo
+     **pontilhado de 25%** da maré, e círculos com o valor (`0.9m`) sobre cada ponto.
+     O valor tem halo branco e, se encostaria numa guia pontilhada, sobe para ficar
+     inteiro acima dela. O **dia do alerta** ganha um círculo maior com anel e a data
      invertida.
    - **Temp máx:** linha tracejada fina numa faixa acima, com escala própria e o valor
      (`30°`) em cada ponto.
    - **Embaixo do eixo, por dia:** seta vetorial da direção do swell (do `swell_card`),
      direção e período (`S 9s`) e a data (`Seg 14`).
+   - **Fins de semana** (`Sáb`/`Dom`) com contorno fino em volta da data, e uma linha
+     vertical pontilhada sutil separando a 1ª semana da 2ª.
    - **Eixo Y:** guias pontilhadas a cada 0.5 m; a margem esquerda de 50 px garante que
      `1.0m`/`0.5m` não sejam cortados.
 
