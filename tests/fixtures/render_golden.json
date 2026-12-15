@@ -2,17 +2,17 @@
  "morro-do-maluf_400x300_live": {
   "bytes": 15000,
   "pillow": "13.0.0",
-  "sha256": "2ebce5261fd21a85409e64651777b384238d78a33009c23ca4a922d7573123e7"
+  "sha256": "70eaae5c3c049856ae863f3caad7dd72d7ba4514803c4af8394b7f18bfd318a6"
  },
  "morro-do-maluf_792x272": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "043b226b02a0cd0502139cc780b5fc7e5650cdbc906d48b042c01e1cc06e9b9d"
+  "sha256": "c008c1fa2c0b11f8774cb923f2d97c4c837a9173f4453d7002c4842f91440caa"
  },
  "morro-do-maluf_792x272_14d": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "460143286ddb0af08442f7509e85feb20d5ff22f1f4fa86ed877a8e0a08dffe3"
+  "sha256": "029ada8930e940a452fff7a9ad830b67bb2b673dedb88c3b4836b969a9fcd4ea"
  },
  "morro-do-maluf_792x272_weather": {
   "bytes": 26928,
@@ -22,32 +22,32 @@
  "morro-do-maluf_800x480": {
   "bytes": 48000,
   "pillow": "13.0.0",
-  "sha256": "549a341ee0bb92f2bd1ed97e5b79776abdaf9156b9989ef2dbc89643dd8e21f1"
+  "sha256": "0c0c9fb9dc7e27152f20aaf4f8627c48931fe0668474645d0aaf0d9d2098b64b"
  },
  "quebra-mar_400x300": {
   "bytes": 15000,
   "pillow": "13.0.0",
-  "sha256": "425ac486b2caea3e89ba7e7f9ac25842bfbb082d60e0b231e89654ecbe9fb9d4"
+  "sha256": "4208a0123890e685e53839a4c7781aee4525538530e7293905829e55c25e311b"
  },
  "quebra-mar_792x272_alert_14d": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "ef7442feb2ff000ee454944fc865d8ea0e2b18824f0c8579ce956fdd999bf983"
+  "sha256": "4fb07bd6fff1718526ec7fa4c319f451a8690af54b3284f7e132131ddd0a6555"
  },
  "quebra-mar_792x272_alert_live": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "0bc90173cac4778078a6ba334b9332a90e1b57052e91cb9d5b7c5ec92942cb06"
+  "sha256": "299d51591f7890f2e967bf3243118a2f799b05838913452de3a538e7069f460c"
  },
  "quebra-mar_792x272_no_weather": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "caef9a33f28ac0b59974cb2bcc4b4e904856095a0e611fa5aac9987a8338ae08"
+  "sha256": "caba9124781b5c801c60adbd0d35da2bea9c69ed3ed4c214b314527d9aeb8e4d"
  },
  "quebra-mar_792x272_no_weather_14d": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "23c44ad9e1601b8147a61024e0abad0c8bb97b365d34d29e6e96c3aace267d3b"
+  "sha256": "99ba8c51109cc27a84d6b02262d88e8d0ec693d8578be3109fd9ec1f4104d5a4"
  },
  "quebra-mar_792x272_no_weather_weather": {
   "bytes": 26928,

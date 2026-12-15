@@ -64,25 +64,62 @@ def test_14d_has_no_quality_classes():
     assert "Onda (m)" in html and "Temp máx (°C)" in html
 
 
-def test_best_box_is_black_only_from_bom():
+def test_condition_scale_has_4_levels():
+    assert [H.level(v) for v in (None, 1.0, 3.9, 4.0, 5.9, 6.0, 7.9, 8.0, 9.5)] == [
+        (0, "--"), (1, "RUIM"), (1, "RUIM"), (2, "REGULAR"), (2, "REGULAR"), (3, "BOM"), (3, "BOM"),
+        (4, "MUITO BOM"), (4, "MUITO BOM")]
+    bar = H.seg_svg(3)
+    assert bar.count('fill="currentColor"') == 3 and bar.count('fill="none"') == 1
+
+
+def test_screen1_has_no_stars_nor_decimal_pill():
+    html = H.page("forecast", fc14())
+    assert "<polygon" not in html and 'class="pill"' not in html and "RUIM 2.5" not in html
+    assert '<div class="lvl fit">RUIM</div>' in html
+
+
+def test_three_periods_and_the_best_one_is_highlighted():
     fc = fc14()
-    assert fc["best_window_today"]["score"] < 6
-    assert '<div class="best">' in H.page("forecast", fc)  # white box, 2 px border
-    fc["best_window_today"] = dict(fc["best_window_today"], score=6.4, rating="BOM")
-    assert '<div class="best good">' in H.page("forecast", fc)
-    fc["best_window_today"] = fc["best_window_tomorrow"] = None
-    assert "SEM JANELA DIURNA" in H.page("forecast", fc)
+    names = re.findall(r'<div class="pn">([^<]+)</div>', H.page("forecast", fc))
+    assert names == ["MANHÃ", "TARDE", "FIM DE TARDE"]
+    assert len({p["s"] for p in fc["day"]["periods"]}) == 1 and "per best" not in H.page("forecast", fc)  # tie
+    fc["day"]["periods"][1] = dict(fc["day"]["periods"][1], s=5.0)  # TARDE: REGULAR, the best
+    html = H.page("forecast", fc)
+    assert html.count('class="per best"') == 1 and 'class="per best"><div class="pn">TARDE' in html
+    fc["day"]["periods"][2] = dict(fc["day"]["periods"][2], s=6.8)  # BOM: inverted in black
+    assert 'class="per best good"><div class="pn">FIM DE TARDE' in H.page("forecast", fc)
+    fc["day"]["periods"][2]["past"] = True                            # a past period is never the best
+    html = H.page("forecast", fc)
+    assert 'class="per past"><div class="pn">FIM DE TARDE · PASSOU' in html and 'per best"><div class="pn">TARDE' in html
+
+
+def test_chart_covers_the_focus_day_06h_21h():
+    fc = fc14()
+    html = H.page("forecast", fc)
+    assert "HOJE · 06h–21h" in html
+    hours = re.findall(r'>(\d\dh)</text>', html)
+    assert hours == ["06h", "09h", "12h", "15h", "18h", "21h"]
+    fc["day"]["label"] = "AMANHÃ"
+    assert "AMANHÃ · 06h–21h" in H.page("forecast", fc)
 
 
 def test_wave_markers_solid_from_score_6_and_tide_pattern():
     fc = fc14()
     solid = lambda html: len(re.findall(r'r="4.5" fill="#000"', html))  # noqa: E731
-    assert solid(H.page("forecast", fc)) == sum(s >= 6 for s in fc["next24"]["score"]) == 0
-    fc["next24"]["score"] = [7.0, 3.0] * 4
+    assert solid(H.page("forecast", fc)) == sum(s >= 6 for s in fc["day"]["s"]) == 0
+    fc["day"]["s"] = [7.0, 3.0] * 3
     html = H.page("forecast", fc)
-    assert solid(html) == 4
+    assert solid(html) == 3
     assert '<pattern id="d25t" width="2" height="2"' in html and 'fill="url(#d25t)"' in html
     assert 'stroke-dasharray="4 3"' in html and ">agora<" in html
+    assert html.count('stroke-dasharray="1 3"') == 2  # dotted guides at 0.5 m and 1.0 m
+
+
+def test_tide_extremes_from_the_hourly_curve():
+    ext = H._extremes(0, [100, 120, 130, 120, 100, 80, 70, 80], [])
+    assert [(round(ts / 3600, 2), round(h, 2), hi) for ts, h, hi in ext] == [(2.0, 1.3, True), (6.0, 0.7, False)]
+    exact = [{"ts": 7400, "h": 1.31, "type": "CHEIA"}]
+    assert H._extremes(0, [100, 120, 130, 120, 100], exact) == [(7400, 1.31, True)]  # snapped to the harmonic
 
 
 def test_14d_arrows_follow_the_swell_direction():
@@ -174,7 +211,7 @@ def test_tide_fill_is_exactly_25_percent(maluf):
 
 
 def test_no_alert_top_is_clean_and_alert_is_drawn(chromium, maluf):
-    assert black(maluf["forecast"], (370, 0, 620, 32)) == 0
+    assert black(maluf["forecast"], (480, 0, 620, 32)) == 0  # left of it: the "HOJE · 06h–21h" label
     assert black(maluf["forecast_14d"], (8, 46, 784, 52)) == 0
     alert = H.frames(fc14(alert=True), chromium)
     assert black(alert["forecast"], (370, 8, 780, 32)) > 5000
@@ -182,12 +219,12 @@ def test_no_alert_top_is_clean_and_alert_is_drawn(chromium, maluf):
     assert alert["weather"].tobytes() == maluf["weather"].tobytes()
 
 
-def test_best_box_fill_follows_the_score(chromium, maluf):
+def test_best_period_turns_black_only_from_bom(chromium, maluf):
     fc = fc14()
-    fc["best_window_today"] = dict(fc["best_window_today"], score=6.4, rating="BOM")
+    fc["day"]["periods"][1] = dict(fc["day"]["periods"][1], s=6.4)
     good = chromium.shot(H.page("forecast", fc))
-    box = (14, 206, 350, 260)
-    assert black(maluf["forecast"], box) < 4000 < 12000 < black(good, box)
+    tarde = (130, 190, 232, 262)  # middle mini-block of the left column
+    assert black(maluf["forecast"], tarde) < 1500 < 4000 < black(good, tarde)
 
 
 def test_one_chromium_per_run(tmp_path, monkeypatch, chromium):

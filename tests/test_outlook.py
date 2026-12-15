@@ -49,8 +49,9 @@ def test_daily_forecast_real_14_days():
     assert len(days) == 14 and [d["date"] for d in days[:3]] == ["15/12", "16/12", "17/12"]
     d = days[2]
     assert (d["temp_min"], d["temp_max"], d["condition"], d["precip_prob"]) == (23, 25, "CHUVA", 95)
-    assert d["uv_max"] == 1 and d["humidity_pct"] == 96  # cold-front day: overcast, humid
-    assert d["surf_max"] == 1.2 and d["period"] == 6 and d["best_score"] == 4.7
+    assert "uv_max" not in d and "humidity_pct" not in d  # no screen uses them: JSON budget
+    # cold-front day: a 6 s SSE sea; 1.2 m before the short-period loss, Surfline 0.3-0.6 m
+    assert d["surf_max"] == 0.6 and d["period"] == 6
     assert all(e["surf_max"] is not None for e in days)  # GFS-Wave reaches day 14 here
 
 
@@ -65,7 +66,7 @@ def test_daily_forecast_nulls_beyond_wave_horizon():
     assert all(d["surf_max"] is not None for d in days[:10])
     for d in days[10:]:
         assert d["surf_max"] is None and d["best_score"] is None and d["period"] is None
-        assert d["temp_max"] and d["condition"] and d["uv_max"] is not None  # weather still known
+        assert d["temp_max"] and d["condition"] and d["precip_prob"] is not None  # weather still known
 
 
 def test_real_data_has_no_alert_frontal_wind_sea_is_not_swell():

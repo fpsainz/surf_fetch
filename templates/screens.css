@@ -7,7 +7,7 @@
 html, body { width: 792px; height: 272px; overflow: hidden; background: #fff; color: #000; }
 body { position: relative; font-family: "Inter"; line-height: 1.15; }
 /* tabular figures only where numbers line up: in Inter, tnum also widens the hyphen */
-.num, .hero, .pill, .sub, .temp, .minmax, .day, .cell .v, .best .head { font-variant-numeric: tabular-nums; }
+.num, .hero, .sub, .temp, .minmax, .day, .cell .v { font-variant-numeric: tabular-nums; }
 .mono { font-family: "JetBrains Mono"; }
 .fit { white-space: nowrap; overflow: hidden; }
 .layer { position: absolute; left: 0; top: 0; overflow: visible; }
@@ -19,37 +19,40 @@ svg .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoi
 .name { font-weight: 700; font-size: 24px; line-height: 27px; letter-spacing: -0.01em; }
 .sub { font-weight: 600; font-size: 11px; line-height: 14px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .kicker { font-weight: 700; font-size: 10px; letter-spacing: 0.08em; }
-.pill { background: #000; color: #fff; border-radius: 999px; font-weight: 700; white-space: nowrap; }
 .tag { background: #000; color: #fff; font-size: 9px; font-weight: 700; padding: 1px 3px; letter-spacing: 0.05em; }
 .legend { position: absolute; display: flex; gap: 12px; align-items: center; font-weight: 600; font-size: 10px; }
 .legend span { display: flex; align-items: center; gap: 4px; }
 .alert { position: absolute; display: flex; align-items: center; justify-content: center; gap: 8px;
          background: #000; color: #fff; font-weight: 700; white-space: nowrap; }
 
-/* ---------- 1. surf today & 24 h ---------- */
+/* ---------- 1. surf today: now + 3 periods | focus day 06h-21h ---------- */
 .today .left { position: absolute; left: 0; top: 0; width: 360px; height: 272px; padding: 6px 0 10px 12px;
                display: flex; flex-direction: column; }
 .today .left .name { width: 340px; }
-.today .kicker { margin-top: 9px; }
-.today .now { display: flex; align-items: center; justify-content: space-between; width: 340px; margin-top: 1px; }
-.today .hero { font-weight: 700; font-size: 56px; line-height: 58px; letter-spacing: -0.02em; width: 228px; }
-.today .hero small { font-size: 30px; letter-spacing: 0; margin-left: 2px; }
-.today .seal { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 106px; }
-.today .seal .pill { font-size: 14px; padding: 4px 12px; }
-.today .swell { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-weight: 700; white-space: nowrap; }
-.today .swell .dir { font-size: 22px; }
-.today .swell .wind { font-size: 18px; margin-left: 10px; }
-.today .detail { font-weight: 600; font-size: 12px; margin-top: 9px; width: 340px; }
-.best { margin-top: auto; height: 58px; width: 340px; border: 2px solid #000; border-radius: 10px;
-        padding: 0 12px; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
-.best.good { background: #000; color: #fff; }
-.best .head { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 19px; }
-.best .head span { flex: 1; min-width: 0; }
-.best .why { font-weight: 600; font-size: 11px; }
-.best .none { font-weight: 700; font-size: 15px; text-align: center; letter-spacing: 0.04em; }
+.today .kicker { margin-top: 8px; }
+.today .now { display: flex; align-items: center; justify-content: space-between; width: 340px; }
+.today .hero { font-weight: 700; font-size: 54px; line-height: 56px; letter-spacing: -0.02em; width: 222px; }
+.today .hero small { font-size: 28px; letter-spacing: 0; margin-left: 2px; }
+.today .cond { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 104px; }
+.today .cond .lvl { font-weight: 700; font-size: 16px; letter-spacing: 0.02em; width: 104px; }
+.today .swell { display: flex; align-items: center; gap: 8px; margin-top: 1px; font-weight: 700; white-space: nowrap; }
+.today .swell .dir { font-size: 20px; }
+.today .swell .wind { font-size: 17px; margin-left: 8px; }
+.today .detail { font-weight: 600; font-size: 11px; margin-top: 4px; width: 340px; }
+.today .periods { margin-top: auto; width: 340px; height: 80px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.per { border: 1px solid #000; border-radius: 8px; padding: 6px 7px 0; display: flex; flex-direction: column; min-width: 0; }
+.per.best { border-width: 3px; padding: 4px 5px 0; }
+.per.good { background: #000; color: #fff; }
+.per.past { border-style: dashed; }
+.per .pn { font-weight: 700; font-size: 9px; letter-spacing: 0.02em; white-space: nowrap; }
+.per .ph { font-weight: 700; font-size: 19px; line-height: 22px; margin-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.per .ph small { font-size: 12px; margin-left: 1px; }
+.per .pc { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-weight: 700; font-size: 9px; white-space: nowrap; }
+.per .pw { font-weight: 600; font-size: 9.5px; margin-top: 5px; }
 .today .right { position: absolute; left: 368px; top: 0; width: 424px; height: 272px; }
 .today .alert { left: 0; right: 8px; top: 7px; height: 26px; border-radius: 13px; font-size: 13px; padding: 0 10px; }
 .today .legend { right: 12px; }
+.today .dayhead { position: absolute; left: 8px; font-weight: 700; font-size: 10px; letter-spacing: 0.03em; line-height: 14px; }
 
 /* ---------- 2. surf 14 days ---------- */
 .d14 .hdr { position: absolute; left: 12px; top: 6px; width: 440px; }
@@ -73,7 +76,7 @@ svg .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoi
 .wx .cell .k { font-weight: 700; font-size: 9px; letter-spacing: 0.03em; }
 .wx .cell .v { font-weight: 700; font-size: 18px; margin-top: 7px; white-space: nowrap; display: flex; align-items: center; gap: 4px; }
 .wx .cell .v.sun { font-family: "JetBrains Mono"; font-size: 15px; gap: 3px; }
-.wx .cell .v svg, .today .swell svg, .best svg, .alert svg { flex: none; }
+.wx .cell .v svg, .today .swell svg, .seg, .alert svg { flex: none; }
 .wx .cell .v.sun svg + b { margin-right: 6px; }
 .wx .c3 { position: absolute; left: 531px; top: 0; width: 261px; height: 272px; }
 .wx .days { position: absolute; left: 10px; right: 8px; top: 30px; }

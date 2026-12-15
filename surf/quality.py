@@ -25,6 +25,12 @@ from . import model, sun
 SURF_RANGE = (0.8, 1.2)        # surf_min/max = H_eff * these (set-wave spread)
 WIND_WAVE_WEIGHT = 0.3         # local wind sea contributes little organized surf
 SHOAL_REF_PERIOD, SHOAL_PER_S = 10.0, 0.03
+# Short-period loss: wind sea / short swell (< 8 s) loses most of its energy on the
+# shallow Santos/Guarujá shelf and refracts poorly into the bay. Factor on every train
+# (the model often labels a 6 s frontal sea "swell"): PERIOD_LOSS_MIN at <= 5 s,
+# smoothstep up to 1.0 at >= 10 s (6 s ~0.51, 7 s ~0.64, 8 s ~0.81, 9 s ~0.94).
+PERIOD_LOSS_RANGE = (5.0, 10.0)
+PERIOD_LOSS_MIN = 0.45
 ENERGY_COEF = 0.49             # rho*g^2/(64*pi) in kW/m: deep-water power per metre of crest
 POWER_LABELS = ((2.0, "FRACA"), (8.0, "MÉDIA"), (20.0, "FORTE"), (math.inf, "PESADA"))
 RATINGS = ((2.0, "FLAT"), (4.0, "RUIM"), (6.0, "REGULAR"), (8.0, "BOM"), (math.inf, "CLÁSSICO"))
@@ -97,10 +103,19 @@ def shoaling(period: float | None) -> float:
     return 1.0 + max(0.0, (period - SHOAL_REF_PERIOD) * SHOAL_PER_S)
 
 
+def period_factor(period: float | None) -> float:
+    """Short-period attenuation (1.0 for organized swell >= 10 s or unknown period)."""
+    if not period:
+        return 1.0
+    lo, hi = PERIOD_LOSS_RANGE
+    t = clamp((period - lo) / (hi - lo))
+    return PERIOD_LOSS_MIN + (1.0 - PERIOD_LOSS_MIN) * t * t * (3 - 2 * t)
+
+
 def effective_swell(sw: dict | None, prof: Profile) -> float:
     if not sw or not sw.get("h"):
         return 0.0
-    return sw["h"] * prof.attenuation(sw.get("d")) * shoaling(sw.get("p"))
+    return sw["h"] * prof.attenuation(sw.get("d")) * shoaling(sw.get("p")) * period_factor(sw.get("p"))
 
 
 def rank_swells(swells: list[dict], prof: Profile) -> list[tuple[dict, float]]:
@@ -113,8 +128,15 @@ def rank_swells(swells: list[dict], prof: Profile) -> list[tuple[dict, float]]:
     return sorted(ranked, key=lambda x: x[1] ** 2 * (x[0].get("p") or 1), reverse=True)
 
 
-def combine(h1e: float, h2e: float, wind_wave_h: float | None) -> float:
-    return math.sqrt(h1e ** 2 + h2e ** 2) + WIND_WAVE_WEIGHT * (wind_wave_h or 0.0)
+def combine(h1e: float, h2e: float, wind_wave_h: float | None, wind_wave_p: float | None = None) -> float:
+    return math.sqrt(h1e ** 2 + h2e ** 2) + WIND_WAVE_WEIGHT * (wind_wave_h or 0.0) * period_factor(wind_wave_p)
+
+
+def surf_range(h: float, period: float | None) -> tuple[float, float]:
+    """Set-wave spread around H_eff; the upper end shrinks with a short period
+    (choppy short-period sea has no bigger sets to speak of)."""
+    hi = 1.0 + (SURF_RANGE[1] - 1.0) * period_factor(period)
+    return h * SURF_RANGE[0], h * hi
 
 
 def energy_kj(h: float, period: float | None) -> float:
@@ -284,13 +306,14 @@ def evaluate_hour(hour: dict, prof: Profile, tide_series: list) -> dict:
     (sw1, h1e) = ranked[0] if ranked else ({}, 0.0)
     (sw2, h2e) = ranked[1] if len(ranked) > 1 else ({}, 0.0)
     ww = (hour.get("wind_wave") or {}).get("h")
+    ww_p = (hour.get("wind_wave") or {}).get("p")
 
     if hour.get("surf_min") is not None and hour.get("surf_max") is not None:
         smin, smax = hour["surf_min"], hour["surf_max"]  # provider knows better
         h = (smin + smax) / 2
     else:
-        h = combine(h1e, h2e, ww)
-        smin, smax = h * SURF_RANGE[0], h * SURF_RANGE[1]
+        h = combine(h1e, h2e, ww, ww_p)
+        smin, smax = surf_range(h, sw1.get("p"))
 
     wt = hour.get("wind_type") or model.wind_type(hour.get("wind_dir"), prof.facing)
     period = sw1.get("p")
@@ -525,7 +548,6 @@ def daily_forecast(hours: list[dict], weather: dict | None, tz: str, today: date
             "temp_min": _int(w.get("tmin")), "temp_max": _int(w.get("tmax")),
             "precip_prob": _int(w.get("rain")),
             "condition": weather_label(w.get("code"), w.get("rain")),
-            "uv_max": _int(w.get("uv_max")), "humidity_pct": _int(w.get("rh")),
             "surf_max": _round(max(h["surf_max"] for h in light)) if light else None,
             "period": None if not top or top["period"] is None else int(round(top["period"])),
             "swell_card": model.cardinal(top["swell_dir"]) if top else None,
@@ -621,6 +643,51 @@ def tide_24h(series: list, now: datetime, tz: str | None = None) -> dict:
                                for k in range(25)]}
 
 
+VIEW_HOURS = (6, 21)            # screen 1 chart: the surfable window of the focus day
+PERIODS = (("MANHÃ", 6, 11), ("TARDE", 12, 16), ("FIM DE TARDE", 17, 19))  # inclusive hours
+
+
+def focus_day(now: datetime, tz: str, lat: float | None, lon: float | None) -> tuple[date, str]:
+    """The day screen 1 talks about: today until sunset, tomorrow after it."""
+    local = now.astimezone(ZoneInfo(tz))
+    st = sun.sun_times(local.date(), lat, lon) if lat is not None and lon is not None else None
+    sunset = st[1] if st else local.replace(hour=18, minute=30, second=0, microsecond=0)
+    if now < sunset:
+        return local.date(), "HOJE"
+    return local.date() + timedelta(days=1), "AMANHÃ"
+
+
+def day_view(hours: list[dict], series: list, tz: str, now: datetime,
+             lat: float | None = None, lon: float | None = None) -> dict:
+    """Screen 1 data for the focus day, 06h-21h: hourly break height (top of range) and
+    tide (cm), the score at each 3 h mark, and the 3 surf periods (best hour of each)."""
+    zone = ZoneInfo(tz)
+    d, label = focus_day(now, tz, lat, lon)
+    at = lambda hr: int(datetime(d.year, d.month, d.day, hr, tzinfo=zone).timestamp())  # noqa: E731
+    by_ts = {h["ts"]: h for h in hours}
+    h0, h1 = VIEW_HOURS
+    hs = [by_ts.get(at(hr)) for hr in range(h0, h1 + 1)]
+    periods = []
+    for _, a, b in PERIODS:
+        cand = [h for h in (by_ts.get(at(hr)) for hr in range(a, b + 1)) if h]
+        if not cand:
+            periods.append(None)
+            continue
+        top = max(cand, key=lambda h: (h["score"], -h["ts"]))
+        p = {"lo": _round(top["surf_min"]), "hi": _round(top["surf_max"]), "s": top["score"],
+             "p": None if top["period"] is None else int(round(top["period"])),
+             "c": model.cardinal(top["swell_dir"]), "w": _int(top["wind_kt"]),
+             "wt": WIND_PT.get(top["wind_type"])}
+        if label == "HOJE" and now.timestamp() >= at(b) + 3600:
+            p["past"] = True
+        periods.append(p)
+    return {"label": label, "t0": at(h0),
+            "h": [_round(h["surf_max"]) if h else None for h in hs],
+            "s": [hs[i]["score"] if hs[i] else None for i in range(0, len(hs), 3)],
+            "tide": [_int(None if (v := tide_at(at(hr), series)) is None else v * 100) for hr in range(h0, h1 + 1)],
+            "periods": periods}
+
+
 def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | None = None) -> dict:
     """Full pipeline over a provider result -> blocks, best windows, current tide trend.
 
@@ -642,6 +709,7 @@ def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | 
         "weather_now": weather_now(res.get("weather"), now, prof.lat, prof.lon, tz),
         "next24": next_24h(blocks, res.get("weather"), tz, now),
         "tide_24h": tide_24h(series, now, tz),
+        "day": day_view(hours, series, tz, now, prof.lat, prof.lon),
         "daily_forecast": daily_forecast(hours, res.get("weather"), tz, today, prof.lat, prof.lon),
         "swell_alert": swell_alert(hours, tz, now, prof.lat, prof.lon),
     }

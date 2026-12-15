@@ -128,28 +128,6 @@ def arrow_svg(from_deg, size=26) -> str:
             f'{arrow_g(0, 0, h - 1, from_deg, max(2.0, size / 11))}</svg>')
 
 
-def star_poly(cx, cy, r, **attrs) -> str:
-    pts = " ".join(f"{n(x)},{n(y)}" for x, y in R._star_pts(cx, cy, r))
-    a = " ".join(f'{k.replace("_", "-")}="{v}"' for k, v in attrs.items())
-    return f'<polygon points="{pts}" {a}/>'
-
-
-def stars_svg(score, r=6.0) -> str:
-    """5 stars = score/2, with half stars."""
-    val = 0.0 if score is None else round(score) / 2
-    gap = r * 2.3
-    w, h = int(gap * 4 + 2 * r + 2), int(2 * r + 2)
-    out = []
-    for k in range(5):
-        cx = r + 1 + k * gap
-        if val >= k + 1:
-            out.append(star_poly(cx, r + 1, r, fill="#000"))
-            continue
-        out.append(star_poly(cx, r + 1, r, fill="none", stroke="#000", stroke_width="1"))
-        if val >= k + 0.5:
-            out.append(f'<clipPath id="half{k}"><rect x="0" y="0" width="{n(cx)}" height="{h}"/></clipPath>'
-                       + star_poly(cx, r + 1, r, fill="#000", clip_path=f"url(#half{k})"))
-    return f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}">{"".join(out)}</svg>'
 
 
 def conf_svg(level) -> str:
@@ -167,9 +145,6 @@ def warn_svg(size=15) -> str:
             '<rect x="10.6" y="8" width="2.8" height="7.5" fill="#000"/><rect x="10.6" y="17" width="2.8" height="2.8" fill="#000"/></svg>')
 
 
-def star_svg(size=18) -> str:
-    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24">'
-            + star_poly(12, 12.6, 11.5, fill="currentColor") + "</svg>")
 
 
 def sun_tri_svg(up: bool, size=12) -> str:
@@ -240,114 +215,171 @@ def _place(cands, taken, bounds) -> int:
 
 
 # ---------------------------------------------------------------- 1. surf today & 24 h
+LEVELS = ((4.0, "RUIM"), (6.0, "REGULAR"), (8.0, "BOM"), (float("inf"), "MUITO BOM"))  # Waves-style scale
+
+
+def level(score) -> tuple[int, str]:
+    """4-step condition scale from the 0-10 score: 1 RUIM .. 4 MUITO BOM (0 = unknown)."""
+    if score is None:
+        return 0, "--"
+    return next((k + 1, name) for k, (lim, name) in enumerate(LEVELS) if score < lim)
+
+
+def seg_svg(n: int, w=14, h=8, gap=3) -> str:
+    """Segmented 4-block bar (■■□□), currentColor: also works inverted."""
+    out = []
+    for k in range(4):
+        x = k * (w + gap)
+        if k < n:
+            out.append(f'<rect class="crisp" x="{x}" y="0" width="{w}" height="{h}" fill="currentColor"/>')
+        else:
+            out.append(f'<rect class="crisp" x="{x + .5}" y=".5" width="{w - 1}" height="{h - 1}" fill="none" '
+                       'stroke="currentColor" stroke-width="1"/>')
+    W = 4 * w + 3 * gap
+    return f'<svg class="seg" width="{W}" height="{h}" viewBox="0 0 {W} {h}">{"".join(out)}</svg>'
+
+
+def _extremes(t0: int, tide_cm: list, tides: list) -> list[tuple[int, float, bool]]:
+    """Highs/lows of the hourly tide inside the window: parabolic vertex of each local
+    max/min, snapped to the exact harmonic extreme from fc['tides'] when one is close."""
+    out = []
+    for k in range(1, len(tide_cm) - 1):
+        a, b, c = tide_cm[k - 1], tide_cm[k], tide_cm[k + 1]
+        if None in (a, b, c) or not ((b > a and b >= c) or (b < a and b <= c)):
+            continue
+        den = a - 2 * b + c
+        off = 0.5 * (a - c) / den if den else 0.0
+        ts, h = int(t0 + (k + off) * 3600), (b - 0.25 * (a - c) * off) / 100
+        near = [t for t in tides if t.get("h") is not None and abs(t["ts"] - ts) <= 3600]
+        if near:
+            ts, h = near[0]["ts"], near[0]["h"]
+        out.append((ts, h, b > a))
+    return out
+
+
 def _chart_today(fc: dict, alert: bool) -> str:
-    """Waves + tide on one 24 h axis and one metre scale (svg 424x272 at x=368)."""
+    """Focus day 06h-21h (svg 424x272 at x=368): waves (hourly line, markers every 3 h,
+    solid when score >= 6) + tide (25% pattern, dashed outline) on one metre scale."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     W, H = 424, 272
     px0, px1, inset = 40, W - 12, 12
-    top, axis = (60 if alert else 32), 234
-    n24, td = fc.get("next24") or {}, fc.get("tide_24h") or {}
-    t0 = n24.get("t0") or td.get("t0")
+    top, axis = (66 if alert else 38), 234
+    day = fc.get("day") or {}
+    t0 = day.get("t0")
     out = [_pattern("d25t")]
     if not t0:
         out.append(_hline(px0 - 6, px1, axis))
         out.append(_ctext((px0 + px1) / 2, 150, "SEM DADOS", 12))
         return _svg(W, H, "".join(out))
-    hs = (n24.get("h") or [])[:8]
-    tide = [None if v is None else v / 100 for v in td.get("h_cm") or []]
-    tt0 = td.get("t0") or t0
-    tides = [t for t in fc.get("tides") or [] if t0 <= t["ts"] <= t0 + 86400 and t.get("h") is not None]
-    vmax = max([v for v in hs + tide if v is not None] + [t["h"] for t in tides] + [1.0]) * 1.12
-    tx = lambda ts: px0 + inset + (ts - t0) / 86400 * (px1 - px0 - inset)  # noqa: E731
+    span = (len(day.get("h") or []) - 1 or 15) * 3600
+    hs = day.get("h") or []
+    tide = [None if v is None else v / 100 for v in day.get("tide") or []]
+    ext = _extremes(t0, day.get("tide") or [], fc.get("tides") or [])
+    vmax = max([v for v in hs + tide if v is not None] + [e[1] for e in ext] + [1.0]) * 1.12
+    tx = lambda ts: px0 + inset + (ts - t0) / span * (px1 - px0 - 2 * inset)  # noqa: E731
     vy = lambda v: axis - v / vmax * (axis - top - 14)  # noqa: E731
 
-    # dotted guides at 0.5 m steps, labelled on the left
     for mark in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0):
         if mark < vmax:
             out.append(_hline(px0, px1, vy(mark), dash="1 3"))
             out.append(_ctext(px0 - 6, vy(mark), f"{mark:.1f}m", 9, "end"))
 
-    # tide: 25% pattern down to the axis, thin dashed outline
     curve = []
-    xs = [tx(tt0 + k * 3600) for k in range(len(tide))]
+    xs = [tx(t0 + k * 3600) for k in range(len(tide))]
     for run in R._runs(xs, tide):
-        pts = [(x, vy(h)) for x, h in run if px0 <= x <= px1]
+        pts = [(x, vy(h)) for x, h in run]
         if len(pts) < 2:
             continue
         d = _path(pts)
         out.append(f'<path class="crisp" d="{d} L{n(pts[-1][0])} {axis} L{n(pts[0][0])} {axis} Z" fill="url(#d25t)"/>')
         out.append(f'<path d="{d}" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="4 3"/>')
         curve += R._smooth(pts)
-    for t in tides:
-        out.append(f'<circle cx="{n(tx(t["ts"]))}" cy="{n(vy(t["h"]))}" r="2.5" fill="#000"/>')
+    for ts, h, _ in ext:
+        out.append(f'<circle cx="{n(tx(ts))}" cy="{n(vy(h))}" r="2.5" fill="#000"/>')
 
-    # waves: thick line, a marker every 3 h (solid when score >= 6), height above
-    pts = [(tx(t0 + i * 10800), v) for i, v in enumerate(hs)]
     wave_line = []
-    for run in R._runs([p[0] for p in pts], [p[1] for p in pts]):
+    wx = [tx(t0 + k * 3600) for k in range(len(hs))]
+    for run in R._runs(wx, hs):
         line = [(x, vy(v)) for x, v in run]
-        out.append(f'<path d="{_path(line)}" fill="none" stroke="#000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>')
+        out.append(f'<path d="{_path(line)}" fill="none" stroke="#000" stroke-width="3" '
+                   'stroke-linejoin="round" stroke-linecap="round"/>')
         wave_line += R._smooth(line)
-    scores = n24.get("score") or []
+    scores = day.get("s") or []
     taken, labels = [], []
-    for i, (x, v) in enumerate(pts):
+    for i in range(0, len(hs), 3):
+        v = hs[i]
         if v is None:
             continue
-        y = vy(v)
-        good = i < len(scores) and scores[i] is not None and scores[i] >= GOOD_SCORE
+        x, y = wx[i], vy(v)
+        sc = scores[i // 3] if i // 3 < len(scores) else None
+        good = sc is not None and sc >= GOOD_SCORE
         out.append(f'<circle cx="{n(x)}" cy="{n(y)}" r="4.5" fill="{"#000" if good else "#fff"}" stroke="#000" stroke-width="2"/>')
         s, base = f"{v:.1f}", y - 8
         labels.append(_text(x, base, s, 11, cls="halo"))
         taken.append((x - text_w(s, 11) / 2, base - CAP * 11, x + text_w(s, 11) / 2, base))
         taken.append((x - 6, y - 6, x + 6, y + 6))
-    taken += [(x - 1, y - 2, x + 1, y + 2) for x, y in wave_line]  # the line itself
+    taken += [(x - 1, y - 2, x + 1, y + 2) for x, y in wave_line]
 
-    # "agora" on the tide curve
     now_ts = fc.get("updated_ts")
-    if now_ts and curve and t0 <= now_ts <= t0 + 86400:
+    if now_ts and curve and t0 <= now_ts <= t0 + span:
         x = tx(now_ts)
         y = min(curve, key=lambda p: abs(p[0] - x))[1]
         out.append(f'<circle cx="{n(x)}" cy="{n(y)}" r="7.5" fill="#fff"/><circle cx="{n(x)}" cy="{n(y)}" r="5.5" fill="#000"/>')
         labels.append(_text(x, y + 17, "agora", 9, cls="halo", weight=700))
         taken += [(x - 8, y - 8, x + 8, y + 8), (x - 13, y + 9, x + 13, y + 18)]
 
-    # tide extremes: the side (above / below / beside / further) that collides least
-    for t in tides:
-        x, y = tx(t["ts"]), vy(t["h"])
-        s, size = f"{t['time']} {t['h']:.1f}m", 10
+    zone = ZoneInfo(fc.get("tz") or "UTC")
+    for ts, h, high in ext:
+        x, y = tx(ts), vy(h)
+        s, size = f"{datetime.fromtimestamp(ts, zone):%H:%M} {h:.1f}m", 10
         w, hh = text_w(s, size), CAP * size
         lx = min(max(x, px0 + w / 2), px1 - w / 2)
-        high = t["type"] == "CHEIA"
         vert = [(lx, y - 6, "middle"), (lx, y + 6 + hh, "middle")]
         far = [(lx, y - 20, "middle"), (lx, y + 20 + hh, "middle")]
         cands = ((vert if high else vert[::-1]) + [(x + 11, y + hh / 2, "start"), (x - 11, y + hh / 2, "end")]
                  + (far if high else far[::-1]))
         boxes = []
         for cx, base, anchor in cands:
-            x0 = cx - w / 2 if anchor == "middle" else (cx if anchor == "start" else cx - w)
-            boxes.append((x0, base - hh, x0 + w, base))
+            bx = cx - w / 2 if anchor == "middle" else (cx if anchor == "start" else cx - w)
+            boxes.append((bx, base - hh, bx + w, base))
         k = _place(boxes, taken, (top, axis - 1, px0, px1))
         cx, base, anchor = cands[k]
         labels.append(_text(cx, base, s, size, anchor, cls="halo"))
         taken.append(boxes[k])
     out += labels
 
-    # time axis: one label per 3 h block; the best window as black pills
     out.append(_hline(px0 - 6, px1, axis))
-    wins = [w for w in (fc.get("best_window_today"), fc.get("best_window_tomorrow")) if w]
-    blocks = fc.get("blocks") or []
-    h_first = int(blocks[0]["time"][:2]) if blocks else R._local_hour(fc, t0)
-    for i in range(8):
-        ts = t0 + i * 10800
+    win = fc.get("best_window_today") if day.get("label") == "HOJE" else fc.get("best_window_tomorrow")
+    h_first = datetime.fromtimestamp(t0, zone).hour
+    for i in range(0, len(hs), 3):
+        ts = t0 + i * 3600
         x = tx(ts)
         out.append(f'<line class="crisp" x1="{int(x) + .5}" y1="{axis}" x2="{int(x) + .5}" y2="{axis + 4}" stroke="#000"/>')
-        best = any(min(w["end"], ts + 10800) - max(w["start"], ts) >= min(7200, w["end"] - w["start"]) for w in wins)
-        lab = f"{(h_first + 3 * i) % 24:02d}h"
+        best = bool(win) and win["start"] <= ts < win["end"]
+        lab = f"{(h_first + i) % 24:02d}h"
         if best:
             out.append(f'<rect x="{n(x - 15)}" y="{axis + 9}" width="30" height="15" rx="7.5" fill="#000"/>')
             out.append(f'<g fill="#fff">{_ctext(x, axis + 16.5, lab, 10)}</g>')
         else:
             out.append(_ctext(x, axis + 16.5, lab, 10, weight=500))
     return _svg(W, H, "".join(out))
+
+
+def _period_html(name: str, p: dict | None, best: bool) -> str:
+    if not p:
+        return f'<div class="per past"><div class="pn">{e(name)}</div><div class="ph">--</div></div>'
+    k, lab = level(p.get("s"))
+    cls = "per" + (" past" if p.get("past") else "") + (" best" if best else "") + (" good" if best and k >= 3 else "")
+    lo, hi = p.get("lo"), p.get("hi")
+    hs = "--" if hi is None else (f"{hi:.1f}" if lo is None or abs(hi - lo) < 0.05 else f"{lo:.1f}–{hi:.1f}")
+    unit = "<small>m</small>" if hi is not None else ""
+    sw = " ".join(t for t in (p.get("c") or "", f"{p['p']}s" if p.get("p") else "") if t)
+    wind = " ".join(t for t in (f"{p['w']}kt" if p.get("w") is not None else "", p.get("wt") or "") if t)
+    info = " · ".join(t for t in (sw, wind) if t)
+    tag = " · PASSOU" if p.get("past") else ""
+    return (f'<div class="{cls}"><div class="pn">{e(name)}{tag}</div><div class="ph">{e(hs)}{unit}</div>'
+            f'<div class="pc">{seg_svg(k, 10, 6, 2)}<span>{e(lab)}</span></div><div class="pw fit">{e(info)}</div></div>')
 
 
 def screen_forecast(fc: dict) -> str:
@@ -362,17 +394,15 @@ def screen_forecast(fc: dict) -> str:
     if b:
         h0 = int(b["time"][:2])
         left.append(f'<div class="kicker">AGORA&nbsp; {h0:02d}h–{(h0 + 3) % 24:02d}h</div>')
-        hs = R._fmt_h(b).replace("-", "–") if R._fmt_h(b) != "--" else "--"
+        hs = R._fmt_h(b).replace("-", "–")
         unit = "<small>m</small>" if hs != "--" else ""
-        seal = ""
-        if b.get("score") is not None:
-            seal = (f'<div class="seal"><div class="pill">{e(b.get("rating", ""))} {b["score"]:.1f}</div>'
-                    f'{stars_svg(b["score"])}</div>')
-        left.append(f'<div class="now"><div class="hero fit">{e(hs)}{unit}</div>{seal}</div>')
+        k, lab = level(b.get("score"))
+        cond = f'<div class="cond">{seg_svg(k, 19, 11, 4)}<div class="lvl fit">{e(lab)}</div></div>'
+        left.append(f'<div class="now"><div class="hero fit">{e(hs)}{unit}</div>{cond}</div>')
         sw = " ".join(t for t in (b.get("swell_card") or "", f"{b['period']}s" if b.get("period") else "") if t) or "--"
         kt = "--" if b.get("wind_kt") is None else f"{b['wind_kt']}kt"
         wind = f"{kt} {R.WIND_PT_UP.get(b.get('wind_type'), '')}".strip()
-        arrow = arrow_svg(b["swell_dir"]) if b.get("swell_dir") is not None else ""
+        arrow = arrow_svg(b["swell_dir"], 22) if b.get("swell_dir") is not None else ""
         live = '<span class="tag">LIVE</span>' if b.get("live") else ""
         left.append(f'<div class="swell">{arrow}<span class="dir">{e(sw)}</span>'
                     f'<span class="wind">{e(wind)}</span>{live}</div>')
@@ -385,21 +415,26 @@ def screen_forecast(fc: dict) -> str:
             bits.append(f"Rajada {b['gust_kt']}kt")
         if bits:
             left.append(f'<div class="detail fit">{e("  ·  ".join(bits))}</div>')
-    day, win = R._best(fc)
-    if win:
-        good = win["score"] >= GOOD_SCORE
-        why = f"{win['rating']} {win['score']:.1f} · {win.get('why') or ''}"
-        left.append(f'<div class="best{" good" if good else ""}"><div class="head">{star_svg()}'
-                    f'<span class="fit">MELHOR {e(day)}: {e(win["window"].replace("-", "–"))}</span></div>'
-                    f'<div class="why fit">{e(why)}</div></div>')
-    else:
-        left.append('<div class="best"><div class="none">SEM JANELA DIURNA</div></div>')
+    day = fc.get("day") or {}
+    periods = (day.get("periods") or [None] * 3)[:3]
+    live_p = [i for i, p in enumerate(periods) if p and not p.get("past") and p.get("s") is not None]
+    best = max(live_p, key=lambda i: (periods[i]["s"], -i)) if live_p else None
+    if best is not None and sum(periods[i]["s"] >= periods[best]["s"] for i in live_p) > 1:
+        best = None  # a tie highlights nothing: the border would point at an arbitrary period
+    left.append('<div class="periods">' + "".join(
+        _period_html(name, p, i == best) for i, ((name, _, _), p) in enumerate(zip(R_PERIODS, periods))) + "</div>")
     a = fc.get("swell_alert")
-    right = [_chart_today(fc, bool(a)), _legend([("Ondas (m)", "solid"), ("Maré (m)", "dashed")],
-                                                f"top:{40 if a else 10}px")]
+    label = day.get("label") or ""
+    head = f"{label} · 06h–21h" if label else ""
+    right = [_chart_today(fc, bool(a)),
+             _legend([("Ondas (m)", "solid"), ("Maré (m)", "dashed")], f"top:{40 if a else 10}px"),
+             f'<div class="dayhead" style="top:{40 if a else 10}px">{e(head)}</div>']
     if a:
         right.append(_alert(a))
     return f'<div class="left">{"".join(left)}</div><div class="right">{"".join(right)}</div>'
+
+
+R_PERIODS = (("MANHÃ", 6, 11), ("TARDE", 12, 16), ("FIM DE TARDE", 17, 19))
 
 
 # ---------------------------------------------------------------- 2. surf 14 days

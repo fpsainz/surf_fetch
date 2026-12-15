@@ -101,9 +101,23 @@ módulo para calibrar sem mexer na lógica.
    aberto*, e no litoral de SP os rótulos trocam a cada poucas horas entre um swell S de
    ~8 s e uma ondulação ESE de ~4 s. Por isso o motor reordena os dois pela **energia
    efetiva no pico** (H_ef² × T, já com atenuação). "Primário" é o que de fato chega na bancada.
-2. **Altura efetiva:** `H_i,ef = H_i × atenuação(dir_i) × (1 + max(0, (T_i − 10) × 0.03))`;
-   `H = √(H1,ef² + H2,ef²) + 0.3 × H_vaga`. A faixa exibida é `surf_min/max = 0.8H / 1.2H`
-   (dispersão de série).
+2. **Altura efetiva:**
+   `H_i,ef = H_i × atenuação(dir_i) × (1 + max(0, (T_i − 10) × 0.03)) × f(T_i)`;
+   `H = √(H1,ef² + H2,ef²) + 0.3 × H_vaga × f(T_vaga)`.
+   - **Perda por período curto, `f(T)`:** mar de vento e swell curto (< 8 s) perdem
+     muita energia na plataforma rasa de Santos/Guarujá e refratam mal para dentro da
+     baía. `f = 0.45` até 5 s, subindo em curva suave (*smoothstep*) até `1.0` em 10 s:
+     6 s ≈ 0.51, 7 s ≈ 0.64, 8 s ≈ 0.81, 9 s ≈ 0.94. Vale para **todos os trens**,
+     porque o modelo costuma rotular um mar de frente fria de 6 s como "swell".
+   - **Caso que motivou:** quinta 17/12 no Maluf, vaga SSE de 6.5 s. O motor dava 1.2 m,
+     contra 0.3–0.6 m do Surfline e 0.4–0.5 m do Waves. Agora dá 0.4–0.6 m. As duas
+     observações de 14/12 também ficaram mais perto: 0.40–0.59 m às 05h (observado
+     0.3–0.6) e 0.34–0.51 m às 12h–13h (observado 0.4–0.6); antes eram 0.51–0.76 e
+     0.47–0.71.
+   - **Faixa exibida:** `surf_min = 0.8H`, `surf_max = H × (1 + 0.2 × f(T))`. Com
+     período curto o topo da faixa encolhe, porque mar mexido não tem séries maiores;
+     swell organizado (≥ 10 s) mantém `1.2H`.
+   - Constantes `PERIOD_LOSS_RANGE` e `PERIOD_LOSS_MIN` em `quality.py`.
 3. **Energia (`energy_kj`):** fluxo de energia em águas profundas, `0.49 × H² × T`, em
    kJ por segundo por metro de crista (= kW/m). Rótulos: `FRACA` < 2, `MÉDIA` < 8,
    `FORTE` < 20, senão `PESADA`.
@@ -195,13 +209,16 @@ módulo para calibrar sem mexer na lógica.
                   "summary": "Qui 18/12 • 1.2-1.7m 13s S (BOM)"},
   "daily_forecast": [
     {"date": "15/12", "temp_min": 26, "temp_max": 33, "precip_prob": 87, "condition": "CHUVA",
-     "uv_max": 8, "humidity_pct": 87, "surf_max": 0.7, "period": 8, "swell_card": "SSE",
-     "best_score": 4.4, "storm": true}
+     "surf_max": 0.4, "period": 7, "swell_card": "SE", "best_score": 2.5, "storm": true}
   ],
   "next24": {"t0": 1797325200, "h": [0.7, 0.6, 0.6, 0.6, 0.4, 0.6, 0.6, 0.6],
              "score": [3.9, 4.2, 4.3, 3.0, 2.5, 4.1, 4.2, 3.1], "temp": [26, 27, 29, "... 24 valores"],
              "rain": [14, 15, 53, 75, 72, 63, 51, 35]},
   "tide_24h": {"t0": 1797325200, "h_cm": [113, 117, 112, "... 25 valores"]},
+  "day": {"label": "HOJE", "t0": 1797325200, "h": [0.3, 0.3, 0.3, "... 16 valores"],
+          "s": [2.5, 2.5, 2.5, 2.5, 2.5, 2.5], "tide": [113, 117, 112, "... 16 valores"],
+          "periods": [{"lo": 0.2, "hi": 0.3, "s": 2.5, "p": 7, "c": "SE", "w": 3, "wt": "Terral"},
+                      "... TARDE, FIM DE TARDE"]},
   "metar_age_min": 12,
   "fallback": "surfline: GET ... -> HTTP 403 (Cloudflare/WAF block)"
 }
@@ -213,8 +230,18 @@ módulo para calibrar sem mexer na lógica.
     como `CHUVA LEVE`, do código WMO) e `sunrise`/`sunset` (hora
     local, calculados em `surf/sun.py` com a lat/lon do pico). Substitui
     `temp`/`wx`/`code` do v4.
-  - `daily_forecast` passou a ter `temp_min`, `temp_max`, `precip_prob`, `condition`,
-    `uv_max` e `humidity_pct`. Substitui `temp`/`wx`/`rain` do v4.
+  - `daily_forecast` passou a ter `temp_min`, `temp_max`, `precip_prob` e `condition`.
+    Substitui `temp`/`wx`/`rain` do v4. (`uv_max` e `humidity_pct` diários saíram:
+    nenhuma tela os usa, e o espaço foi para o `day`.)
+  - `day`: a tela 1 do **dia em foco**, que é hoje até o pôr do sol e amanhã depois dele
+    (`label` `HOJE`/`AMANHÃ`). Cobre das 06h às 21h a partir de `t0`:
+    - `h`: altura de arrebentação (topo da faixa) hora a hora;
+    - `tide`: maré hora a hora, em cm;
+    - `s`: a nota nas marcas de 3 h (06h, 09h, … 21h);
+    - `periods`: **MANHÃ** (06h–11h), **TARDE** (12h–16h) e **FIM DE TARDE** (17h–19h),
+      cada um com a melhor hora do período: `lo`/`hi` (faixa), `s` (nota), `p`
+      (período), `c` (direção), `w` (vento em kt) e `wt` (Terral/Maral/Lateral);
+    - `past: true` marca um período de hoje que já acabou.
   - O campo `dow` saiu do `daily_forecast` porque dá para calcular: a entrada *i* é o dia
     de `updated` + *i*.
   - `next24`: série compacta do gráfico de 24 h. São 8 blocos de 3 h a partir do bloco
@@ -432,29 +459,37 @@ não mostra onda nem maré.
 **Regra do alerta (telas 1 e 2):** a faixa/pílula de alerta de swell só aparece quando
 `swell_alert` não é `null`. Sem alerta, o topo fica limpo: não há texto de "sem alerta".
 
-**Tela 1: Surf hoje e 24 h (`forecast.bin`), 792x272:**
+**Tela 1: Surf hoje (`forecast.bin`), 792x272**, no estilo do Waves:
 1. **Cabeçalho:** nome do pico, dia e hora da coleta, fonte, a **temperatura atual
    discreta** (`27°C`) e `CONF ●●○`; à direita, a pílula preta do alerta, se houver.
 2. **Coluna esquerda:**
-   - **Agora:** bloco atual com a altura em fonte gigante, o selo de qualidade com
-     estrelas, a seta com direção e período (`SE 7s`) e o vento relativo em negrito
-     (`3kt LATERAL`) com `LIVE` quando vem do METAR;
+   - **Agora:** bloco atual com a altura em fonte gigante e a **escala de condição em 4
+     blocos** (`■□□□` RUIM, `■■□□` REGULAR, `■■■□` BOM, `■■■■` MUITO BOM; nota < 4, < 6,
+     < 8, ≥ 8). Sem estrelas nem nota decimal. Abaixo, a seta com direção e período
+     (`SE 7s`) e o vento relativo (`3kt LATERAL`), com `LIVE` quando vem do METAR;
    - uma linha com energia, maré e rajada;
-   - o box do **melhor horário**: **fundo preto** só quando a nota é ≥ 6.0 (BOM);
-     abaixo disso, fundo branco com borda preta de 2 px.
-3. **Coluna direita: um único gráfico integrado** com um eixo de tempo (`00h … 21h`, um
-   rótulo por bloco de 3 h, pílula preta nos blocos da melhor janela) e uma escala em
-   metros comum a ondas e maré, com guias horizontais pontilhadas em `0.5m` e `1.0m`.
-   Sem alerta, o gráfico sobe e usa a altura toda.
-   - **Ondas:** linha sólida grossa (3 px) pelo `next24.h`, com um círculo a cada 3 h:
-     **cheio** se a nota for ≥ 6.0, **vazado** abaixo disso. A altura fica sobre cada
-     ponto, com halo branco.
-   - **Maré:** curva suave do `tide_24h` com área em **pontilhado de 25%** (1 pixel preto
-     a cada 4) até o eixo, contorno tracejado fino, círculo sólido em **agora** e
-     rótulos `06:53 1.2m` nos picos e vales.
-   - Os rótulos da maré escolhem o lado (acima, abaixo, ao lado ou mais longe) que não
-     bate nos rótulos das ondas, na linha das ondas nem no "agora".
+   - **3 mini-blocos de período** do dia em foco: MANHÃ, TARDE e FIM DE TARDE, cada um
+     com faixa de altura (`0.4–0.6m`), mini-barra de 4 blocos e swell/vento
+     (`SSE 7s · 3kt Maral`).
+     - O melhor período ganha **borda grossa**, e fica **invertido em preto** só se for
+       BOM ou MUITO BOM.
+     - Empate não destaca nenhum.
+     - Período de hoje que já passou fica tracejado, com `PASSOU`, e não concorre.
+3. **Coluna direita: um único gráfico do dia em foco, 06h–21h** (`HOJE · 06h–21h` ou
+   `AMANHÃ · 06h–21h` no topo), sem gastar espaço com a madrugada. Rótulos a cada 3 h,
+   com pílula preta nas horas da melhor janela do dia, e uma escala em metros comum a
+   ondas e maré, com guias pontilhadas em `0.5m` e `1.0m`.
+   - **Ondas:** linha sólida grossa (3 px) hora a hora (`day.h`), com um círculo a cada
+     3 h: **cheio** se a nota for ≥ 6.0, **vazado** abaixo disso. A altura fica sobre
+     cada círculo, com halo branco.
+   - **Maré:** curva suave do `day.tide` com área em **pontilhado de 25%** (1 pixel preto
+     a cada 4) até o eixo, contorno tracejado fino e círculo sólido em **agora**, quando
+     o agora cai na janela.
+   - **Rótulos de pico e vale** (`06:53 1.2m`): os extremos saem da própria curva horária
+     e são ajustados ao horário harmônico exato de `tides`, quando há um a menos de 1 h.
+     Cada rótulo escolhe o lado que não colide.
    - Legenda discreta no topo: `— Ondas (m)  -- Maré (m)`.
+   - O motor Pillow (fallback) mantém o desenho anterior, que usa `next24`/`tide_24h`.
 
 **Tela 2: Surf 14 dias (`forecast_14d.bin`), 792x272**, sem classificação subjetiva:
 1. **Cabeçalho:** nome do pico, `SURF 14 DIAS` com a hora da coleta e a legenda

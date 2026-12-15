@@ -14,7 +14,7 @@ NOW = datetime(2026, 12, 14, 16, 28, tzinfo=ZoneInfo(TZ))  # inside the fixtures
 # timezone=America/Sao_Paulo): MFWAM ends 2026-12-23 21h, GFS-Wave covers all.
 NOW14 = datetime(2026, 12, 15, 7, 40, tzinfo=ZoneInfo(TZ))
 EXTRA_KEYS = ("tide_trend", "best_window_today", "best_window_tomorrow",
-              "weather_now", "swell_alert", "daily_forecast", "next24", "tide_24h")
+              "weather_now", "swell_alert", "daily_forecast", "next24", "tide_24h", "day")
 SPOTS = json.loads((ROOT / "spots.json").read_text())
 
 

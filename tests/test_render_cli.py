@@ -74,8 +74,11 @@ def test_is_best_slot_at_most_one_and_is_top_daylight_block(spot):
         assert flagged[0]["score"] >= 4.0
 
 
-def test_best_slot_skips_night_blocks():
-    # Maluf fixture: 00h scores 4.5 (night), 18h scores 4.3 (sun sets ~19h + twilight)
+def test_best_slot_skips_night_blocks(monkeypatch):
+    # Maluf fixture: 00h scores 4.5 (night), 18h scores 4.3 (sun sets ~19h + twilight).
+    # Scenario built on the pre-calibration sizes: day/night logic, not the period loss.
+    from surf import quality
+    monkeypatch.setattr(quality, "PERIOD_LOSS_MIN", 1.0)
     fc = forecast("morro-do-maluf")
     best = {b["time"]: b.get("is_best_slot", False) for b in fc["blocks"]}
     assert best == {"15:00": False, "18:00": True, "21:00": False, "00:00": False}

@@ -231,6 +231,7 @@ def run_spot(cfg: dict, args, html=None) -> int:
              "daily_forecast": q["daily_forecast"],
              "next24": q["next24"],
              "tide_24h": q["tide_24h"],
+             "day": q["day"],
              **(res.get("extra") or {})}
     if errors:
         extra["fallback"] = "; ".join(errors)[:80]

@@ -44,8 +44,34 @@ def test_shoaling(t, f):
 
 def test_effective_swell_applies_direction_and_shoaling():
     assert Q.effective_swell({"h": 1.0, "p": 14, "d": 180}, QM) == pytest.approx(0.85 * 1.12)
-    assert Q.effective_swell({"h": 1.0, "p": 8, "d": 100}, QM) == pytest.approx(0.35)
+    assert Q.effective_swell({"h": 1.0, "p": 8, "d": 100}, QM) == pytest.approx(0.35 * Q.period_factor(8))
     assert Q.effective_swell(None, QM) == 0.0
+
+
+@pytest.mark.parametrize("t,f", [(None, 1.0), (3, 0.45), (5, 0.45), (6, 0.507), (7, 0.644), (8, 0.806),
+                                 (9, 0.943), (10, 1.0), (14, 1.0)])
+def test_period_factor_attenuates_short_period(t, f):
+    assert Q.period_factor(t) == pytest.approx(f, abs=1e-3)
+
+
+def test_short_period_sea_does_not_inflate_the_break():
+    # Maluf, Thu 17/12 12h (real data): 6.5 s SSE "swell" 0.87 m + 3.5 s wind sea 0.6 m.
+    # Surfline 0.3-0.6 m, Waves 0.4-0.5 m; the engine gave 1.2 m before the period loss.
+    ml = Q.profile_from_cfg(SPOTS["morro-do-maluf"])
+    hour = {"ts": 0, "swells": [{"h": 0.87, "p": 6.5, "d": 169}, {"h": 0.16, "p": 3.4, "d": 90}],
+            "wind_wave": {"h": 0.6, "p": 3.5, "d": 155}, "wind_kt": 5.5, "wind_dir": 160}
+    e = Q.evaluate_hour(hour, ml, [])
+    assert 0.35 <= e["surf_min"] and e["surf_max"] <= 0.6
+    # organized swell keeps its size and the full set spread
+    big = Q.evaluate_hour({"ts": 0, "swells": [{"h": 1.2, "p": 12, "d": 170}], "wind_wave": None,
+                           "wind_kt": 3, "wind_dir": 330}, ml, [])
+    assert big["h_eff"] == pytest.approx(1.2 * 0.85 * Q.shoaling(12))
+    assert big["surf_max"] == pytest.approx(big["h_eff"] * Q.SURF_RANGE[1])
+
+
+def test_wind_wave_contribution_scales_with_period():
+    assert Q.combine(0.6, 0.8, 0.5, 10) == pytest.approx(1.0 + 0.15)
+    assert Q.combine(0.6, 0.8, 0.5, 4) == pytest.approx(1.0 + 0.15 * 0.45)
 
 
 def test_combine_quadratic_plus_wind_wave():
@@ -222,7 +248,8 @@ def test_analyze_real_fixture():
         assert q[k] and q[k]["window"].endswith("h") and q[k]["why"]
     tom = q["best_window_tomorrow"]
     start = datetime.fromtimestamp(tom["start"], Z)
-    assert start.date() == NOW.date() + timedelta(days=1) and 6 <= start.hour < 18
+    assert start.date() == NOW.date() + timedelta(days=1)
+    assert Q.is_daylight_hour(tom["start"], Z, QM.lat, QM.lon)  # first light counts: 05h (sunrise 05:11)
     assert q["tide_trend"] in ("ENCHENDO", "VAZANDO", "PARADA")
 
 
