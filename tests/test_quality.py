@@ -314,3 +314,22 @@ def test_block_confidence_is_worst_hour():
            "score": 5, "confidence": c, "live": False}
           for h, c in ((15, "ALTA"), (16, "BAIXA"), (17, "ALTA"))]
     assert Q.blocks_from_hours(hs, TZ, 190)[0]["confidence"] == "BAIXA"
+
+
+def test_water_now_picks_the_closest_hour_within_3h():
+    from datetime import datetime, timezone
+    now = datetime.fromtimestamp(10_000, timezone.utc)
+    hours = [{"ts": 10_000 - 3600, "water_c": 26.4}, {"ts": 10_000 + 1800, "water_c": 27.6},
+             {"ts": 10_000 + 600, "water_c": None}]
+    assert Q.water_now(hours, now) == 28
+    assert Q.water_now([{"ts": 10_000 + 4 * 3600, "water_c": 25}], now) is None
+    assert Q.water_now([], now) is None
+
+
+def test_day_view_has_hourly_wind():
+    from tests.helpers import forecast
+    d = forecast("morro-do-maluf", days14=True)["day"]
+    assert len(d["w"]) == len(d["wd"]) == len(d["wt"]) == len(d["h"]) == len(d["lo"]) == 16
+    assert all(lo <= hi for lo, hi in zip(d["lo"], d["h"]))
+    assert all(isinstance(v, int) for v in d["w"] + d["wd"])
+    assert set(d["wt"]) <= {"T", "L", "M"}

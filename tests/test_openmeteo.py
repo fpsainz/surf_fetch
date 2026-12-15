@@ -9,7 +9,7 @@ from tests.helpers import load, payloads
 
 def test_requests_all_spectral_components_and_models():
     for v in ("swell_wave_height", "secondary_swell_wave_period", "wind_wave_direction",
-              "sea_level_height_msl"):
+              "sea_level_height_msl", "sea_surface_temperature"):
         assert v in OM.MARINE_VARS
     assert {"wind_gusts_10m", "pressure_msl"} <= set(OM.WIND_VARS)
     assert OM.MARINE_US == ("ncep_gfswave016", "ncep_gfswave025")
@@ -174,3 +174,23 @@ def test_blend_train_zero_heights_fall_back_to_plain_weights():
 def test_wdir_north_is_zero_not_360():
     d = OM.wdir([(30.0, 0.24), (330.0, 0.24)])  # symmetric around north
     assert 0.0 <= d < 360.0 and min(d, 360 - d) < 1e-9
+
+
+def test_water_temperature_from_the_ecmwf_member_only():
+    marine, weather = payloads()
+    marine = json.loads(json.dumps(marine))
+    n = len(marine["eu"]["hourly"]["time"])
+    marine["eu"]["hourly"]["sea_surface_temperature"] = [26.6] * (n - 1) + [None]
+    marine["us"]["hourly"]["sea_surface_temperature"] = [None] * len(marine["us"]["hourly"]["time"])
+    r = OM.parse(marine, weather)
+    assert r["hours"][0]["water_c"] == 26.6
+    assert OM.parse(*payloads())["hours"][0]["water_c"] is None     # old captures: no SST
+
+
+def test_parse_weather_hourly_feels_like():
+    payload = {"utc_offset_seconds": -10800,
+               "hourly": {"time": [1797217200, 1797220800], "temperature_2m": [26.6, 27.0],
+                          "apparent_temperature": [29.4, None]}}
+    h = OM.parse_weather(payload)["hourly"]
+    assert [h[t]["feels"] for t in sorted(h)] == [pytest.approx(29.4), None]
+    assert "apparent_temperature" in OM.WX_HOURLY

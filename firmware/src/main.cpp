@@ -56,12 +56,12 @@
 #include <Fonts/FreeSans9pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold18pt7b.h>
-#include <Fonts/FreeSansBold9pt7b.h>
 #include <GxEPD2_BW.h>
 #pragma GCC diagnostic pop
 
 #include <qrcode.h>  // gerador de QR do ESP-IDF (espressif/qrcode)
 
+#include "fonts_ui.h"  // Barlow Condensed (hora) e Inter (data/status), como nas telas
 #include "freshness.h"
 #include "wifi_portal.h"
 
@@ -101,9 +101,10 @@ constexpr uint32_t INTERACTIVE_IDLE_MS = 15000;  // janela para novos cliques ap
 constexpr uint32_t LONG_PRESS_MS = 2000;         // clique longo: força o download
 constexpr uint32_t PORTAL_HOLD_MS = 1000;        // EXIT segurado no boot: abre o portal
 
-// Área reservada no cabeçalho invertido de forecast.bin (x=580..792, y=0..48).
-// Alinhada em múltiplo de 8 px (576 = 72*8, largura 216 = 27*8) para o controlador SSD1683;
-// o divisório branco gerado pelo Python fica em x=572, deixando 576..792 100% preto puro.
+// Área reservada no canto superior direito de forecast.bin e forecast_14d.bin (x=576..792,
+// y=0..48): o Python a deixa em branco e o firmware desenha hora, data, Wi-Fi e bateria
+// em preto sobre branco.
+// Alinhada em múltiplo de 8 px (576 = 72*8, largura 216 = 27*8) para o controlador SSD1683.
 constexpr int16_t CLOCK_X = 576;
 constexpr int16_t CLOCK_Y = 0;
 constexpr int16_t CLOCK_W = 792 - CLOCK_X;  // 216
@@ -139,6 +140,12 @@ constexpr int PIN_ROT_UP = 6;
 constexpr int PIN_ROT_DOWN = 4;
 constexpr int PIN_ROT_PUSH = 5;
 constexpr int PIN_EXIT = 1;
+
+// Bateria (LiPo 3.7 V): a placa não liga o BAT a nenhum GPIO. Opcional: divisor de
+// 2 x 100 kΩ entre o ponto BAT, o IO9 (ADC1_CH8, funciona com o Wi-Fi ligado) e o GND.
+// Sem o divisor, o firmware detecta o pino solto e não desenha o ícone.
+constexpr int PIN_BAT_ADC = 9;
+constexpr float BAT_DIVIDER = 2.0f;  // (R_cima + R_baixo) / R_baixo
 static const int BUTTONS[] = {PIN_ROT_UP, PIN_ROT_DOWN, PIN_ROT_PUSH, PIN_EXIT};  // ativos em LOW
 
 GxEPD2_BW<GxEPD2_579_GDEY0579T93, GxEPD2_579_GDEY0579T93::HEIGHT> display(
@@ -166,6 +173,7 @@ enum SyncState : uint8_t {
   SYNC_NONE = 0,    // ainda sem sincronização concluída
   SYNC_OK = 1,      // última tentativa de sync (Wi-Fi + NTP/HTTP) teve sucesso
   SYNC_FAILED = 2,  // última tentativa falhou (sem Wi-Fi ou erro HTTP)
+  SYNC_BUSY = 3,    // transitório, só na tela: Wi-Fi ligando / baixando agora (nunca na NVS)
 };
 
 struct ClockStamp {
@@ -179,9 +187,11 @@ struct ClockStamp {
   bool syncTimeValid;
   uint8_t syncHour;
   uint8_t syncMin;
+  int8_t batt;        // bateria em %, -1 sem divisor no IO9
 };
 
-RTC_DATA_ATTR static ClockStamp rtcLastClock = {false, 0, 0, 0, 0, 0, SYNC_NONE, false, 0, 0};
+// O que está desenhado no canto de status do painel (relógio na tela 1, faixa nas outras).
+RTC_DATA_ATTR static ClockStamp rtcLastClock = {false, 0, 0, 0, 0, 0, SYNC_NONE, false, 0, 0, -1};
 RTC_DATA_ATTR static time_t rtcLastFullTs = 0;      // timestamp do último full refresh
 RTC_DATA_ATTR static int32_t rtcFullFrameId = -1;   // frameId fisicamente no painel
 RTC_DATA_ATTR static uint32_t rtcFullCrc = 0;       // CRC32 do .bin fisicamente no painel
@@ -190,7 +200,12 @@ RTC_DATA_ATTR static uint8_t rtcGuardTrips = 0;     // sonos forçados pelo guar
 
 #define LOG(...) Serial.printf(__VA_ARGS__)
 
-static bool isClockScreen() { return screenIdx == 0; }  // forecast.bin tem a área do relógio
+// As três telas (forecast.bin, forecast_14d.bin e weather.bin) deixam a área do relógio
+// (x=576..792, y=0..48) em branco. A função fica para uma tela futura sem relógio.
+static bool isClockScreen() { return true; }
+
+struct Rect { int16_t x, y, w, h; };
+static Rect overlayRect() { return Rect{CLOCK_X, CLOCK_Y, CLOCK_W, CLOCK_H}; }
 static int frameId() { return spotIdx * N_SCREENS + screenIdx; }
 static String key(char prefix, int id) { return String(prefix) + String(id); }  // "e3", "t3"
 static String cachePath(int id) { return "/frame" + String(id) + ".bin"; }
@@ -253,8 +268,51 @@ static void recordSyncResult(bool ok) {
   if (timeValid()) prefs.putUInt("sync_ts", (uint32_t)time(nullptr));
 }
 
+// ---------------------------------------------------------------- bateria
+
+// Curva de descarga típica de LiPo em repouso (V -> %), interpolada.
+static int8_t lipoPercent(float v) {
+  static const float V[] = {3.30f, 3.50f, 3.60f, 3.70f, 3.80f, 3.90f, 4.00f, 4.10f, 4.20f};
+  static const float P[] = {0, 3, 8, 20, 42, 62, 79, 90, 100};
+  if (v <= V[0]) return 0;
+  for (int i = 1; i < 9; i++)
+    if (v <= V[i]) return (int8_t)(P[i - 1] + (P[i] - P[i - 1]) * (v - V[i - 1]) / (V[i] - V[i - 1]) + 0.5f);
+  return 100;
+}
+
+// Lê uma vez por ciclo, antes do Wi-Fi (o rádio derruba a tensão). -1 = sem divisor:
+// com o pull-down interno ligado, um pino solto cai a ~0 V; com 2 x 100 kΩ no BAT ele
+// continua acima de ~0.7 V.
+static int8_t batteryPercent() {
+  static int8_t cached = -2;
+  if (cached != -2) return cached;
+  analogReadMilliVolts(PIN_BAT_ADC);  // configura o pino como ADC
+  gpio_pulldown_en((gpio_num_t)PIN_BAT_ADC);
+  delay(3);
+  uint32_t probe = analogReadMilliVolts(PIN_BAT_ADC);
+  gpio_pulldown_dis((gpio_num_t)PIN_BAT_ADC);
+  if (probe < 300) {
+    LOG("Bateria: sem divisor no IO%d (%lu mV com pull-down)\n", PIN_BAT_ADC, (unsigned long)probe);
+    return cached = -1;
+  }
+  delay(3);
+  uint32_t sum = 0;
+  for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(PIN_BAT_ADC);
+  float v = sum / 16.0f / 1000.0f * BAT_DIVIDER;
+  cached = lipoPercent(v);
+  LOG("Bateria: %.2f V, %d%%\n", v, cached);
+  return cached;
+}
+
+// 0..4 barras: o ícone só muda (e só pede refresh) quando cruza um degrau.
+static int battBars(int8_t pct) {
+  if (pct < 0) return -1;
+  return pct >= 88 ? 4 : pct >= 63 ? 3 : pct >= 38 ? 2 : pct >= 13 ? 1 : 0;
+}
+
 static ClockStamp currentClock() {
-  ClockStamp c = {false, 0, 0, 0, 0, 0, SYNC_NONE, false, 0, 0};
+  ClockStamp c = {false, 0, 0, 0, 0, 0, SYNC_NONE, false, 0, 0, -1};
+  c.batt = batteryPercent();
   c.syncState = prefs.getUChar("sync_st", SYNC_NONE);
   uint32_t syncTs = prefs.getUInt("sync_ts", 0);
   if (syncTs > 1700000000UL) {
@@ -278,10 +336,13 @@ static ClockStamp currentClock() {
   return c;
 }
 
+// O canto de status mudou? Fora da tela do relógio, hora e data não aparecem.
 static bool clockChanged(const ClockStamp &a, const ClockStamp &b) {
-  if (a.valid != b.valid) return true;
   if (a.syncState != b.syncState || a.syncTimeValid != b.syncTimeValid) return true;
   if (a.syncTimeValid && (a.syncHour != b.syncHour || a.syncMin != b.syncMin)) return true;
+  if (battBars(a.batt) != battBars(b.batt)) return true;
+  if (!isClockScreen()) return false;
+  if (a.valid != b.valid) return true;
   if (!a.valid) return false;
   return a.hour != b.hour || a.min != b.min || a.mday != b.mday || a.mon != b.mon || a.wday != b.wday;
 }
@@ -627,129 +688,168 @@ static const uint8_t WIFI_OFF_BMP[24] PROGMEM = {
     0x2F, 0xF0, 0x10, 0x1C, 0x68, 0x06, 0x05, 0xC0, 0x0A, 0x70, 0x19, 0x18,
     0x02, 0x80, 0x06, 0x40, 0x00, 0x20, 0x01, 0x90, 0x03, 0xC8, 0x01, 0x84};
 
-// Desenha relógio, data e status da última sincronização na área reservada (x=576..792, y=0..48).
-static void drawClockOverlay(const ClockStamp &c) {
-  static const char *DOW_STR[] = {"DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SAB"};
-  display.fillRect(CLOCK_X, CLOCK_Y, CLOCK_W, CLOCK_H, GxEPD_BLACK);
-  display.setTextColor(GxEPD_WHITE);
-  display.setTextWrap(false);
+// Bateria 16x9 + polo 2x4, com 0..4 barras. Termina em xRight.
+static void drawBatteryIcon(int16_t xRight, int16_t y, uint16_t color, int8_t pct) {
+  int bars = battBars(pct);
+  if (bars < 0) return;
+  int16_t x = xRight - 18;
+  display.drawRect(x, y, 16, 9, color);
+  display.fillRect(x + 16, y + 2, 2, 5, color);
+  for (int i = 0; i < bars; i++) display.fillRect(x + 2 + i * 3, y + 2, 2, 5, color);
+}
 
+// Texto do status da última tentativa real (NVS), ou "Baixando" enquanto o Wi-Fi liga e
+// o GET roda. `roomy`: o canto do relógio tem espaço para a hora da falha.
+static void syncText(const ClockStamp &c, bool roomy, char *buf, size_t n) {
+  if (c.syncState == SYNC_BUSY) {
+    snprintf(buf, n, roomy ? "Baixando..." : "Baixando");
+  } else if (c.syncState == SYNC_OK) {
+    if (c.syncTimeValid) snprintf(buf, n, "%02u:%02u", (unsigned)c.syncHour, (unsigned)c.syncMin);
+    else buf[0] = '\0';
+  } else if (c.syncState == SYNC_FAILED) {
+    if (roomy && c.syncTimeValid)
+      snprintf(buf, n, "Falha %02u:%02u", (unsigned)c.syncHour, (unsigned)c.syncMin);
+    else snprintf(buf, n, "Falha");
+  } else {
+    snprintf(buf, n, "Offline");
+  }
+}
+
+// Largura de `s` na fonte atual (avanço, não só a caixa da tinta).
+static int16_t textAdvance(const char *s) {
   int16_t x1 = 0, y1 = 0;
-  uint16_t tw = 0, th = 0;
+  uint16_t w = 0, h = 0;
+  display.getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
+  return (int16_t)(x1 + w);
+}
 
-  // 1. Hora grande à esquerda (x=582..674, FreeSansBold18pt7b: ~85x25 px)
+// Ícone de Wi-Fi + texto (Inter 12 px) + bateria, alinhados à direita em xRight, com a
+// linha de base do texto em `base`. Devolve o x onde a linha começa.
+static int16_t drawSyncStatus(int16_t xRight, int16_t base, uint16_t color, const ClockStamp &c,
+                              bool roomy) {
+  const bool radioOk = c.syncState == SYNC_OK || c.syncState == SYNC_BUSY;
+  const bool batt = (c.syncState != SYNC_BUSY || roomy) && battBars(c.batt) >= 0;
+  char buf[16];
+  syncText(c, roomy, buf, sizeof(buf));
+  display.setFont(&InterSemi12);
+  display.setTextColor(color);
+  const int16_t tw = buf[0] ? textAdvance(buf) : 0;
+  const int16_t w = 16 + (tw ? 4 + tw : 0) + (batt ? 5 + 18 : 0);
+  const int16_t x = xRight - w;
+  display.drawBitmap(x, base - 10, radioOk ? WIFI_OK_BMP : WIFI_OFF_BMP, 16, 12, color);
+  if (tw) {
+    display.setCursor(x + 20, base);
+    display.print(buf);
+  }
+  if (batt) drawBatteryIcon(xRight, base - 9, color, c.batt);
+  return x;
+}
+
+// Hora, data e status da última sincronização na área reservada (x=576..792, y=0..48),
+// preto sobre branco: a hora grande à esquerda, data e status empilhados à direita,
+// tudo alinhado pela margem direita das telas (x=776), como no layout do Python.
+static void drawClockOverlay(const ClockStamp &c) {
+  static const char *DOW_STR[] = {"dom", "seg", "ter", "qua", "qui", "sex", "sab"};  // fonte ASCII
+  display.fillRect(CLOCK_X, CLOCK_Y, CLOCK_W, CLOCK_H, GxEPD_WHITE);
+  display.setTextColor(GxEPD_BLACK);
+  display.setTextWrap(false);
+  const int16_t right = CLOCK_X + CLOCK_W - 16;  // 776
+
+  // 1. Data em cima, à direita (Inter 12 px)
+  char dateBuf[16];
+  if (c.valid)
+    snprintf(dateBuf, sizeof(dateBuf), "%s %02u/%02u", DOW_STR[c.wday % 7],
+             (unsigned)c.mday, (unsigned)c.mon);
+  else
+    snprintf(dateBuf, sizeof(dateBuf), "sem hora");
+  display.setFont(&InterSemi12);
+  const int16_t dw = textAdvance(dateBuf);
+  display.setCursor(right - dw, CLOCK_Y + 21);
+  display.print(dateBuf);
+
+  // 2. Wi-Fi + hora do sync + bateria embaixo, à direita
+  const int16_t sx = drawSyncStatus(right, CLOCK_Y + 38, GxEPD_BLACK, c, true);
+
+  // 3. Hora grande (Barlow Condensed 34 px), 10 px à esquerda da coluna data/status
   char hm[12];  // "HH:MM" + folga: evita -Wformat-truncation com unsigned de 32 bits
   if (c.valid) snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)c.hour, (unsigned)c.min);
   else snprintf(hm, sizeof(hm), "--:--");
-  display.setFont(&FreeSansBold18pt7b);
-  display.getTextBounds(hm, 0, 0, &x1, &y1, &tw, &th);
-  const int16_t timeBoxX = CLOCK_X + 6;
-  const int16_t timeBoxW = 92;
-  display.setCursor(timeBoxX + (timeBoxW - (int16_t)tw) / 2 - x1,
-                    CLOCK_Y + (CLOCK_H + (int16_t)th) / 2 - 1);
+  display.setFont(&BarlowClock34);
+  display.setTextColor(GxEPD_BLACK);
+  const int16_t colLeft = min<int16_t>(right - dw, sx);
+  int16_t hx = colLeft - 10 - textAdvance(hm);
+  if (hx < CLOCK_X + 2) hx = CLOCK_X + 2;
+  display.setCursor(hx, CLOCK_Y + 38);
   display.print(hm);
-
-  // 2. Data à direita superior (x=684..788, FreeSansBold9pt7b: máx ~93x13 px)
-  const int16_t rightX = CLOCK_X + 108;  // 684
-  char dateBuf[12];
-  if (c.valid)
-    snprintf(dateBuf, sizeof(dateBuf), "%s %02u/%02u", DOW_STR[c.wday % 7], (unsigned)c.mday,
-             (unsigned)c.mon);
-  else
-    snprintf(dateBuf, sizeof(dateBuf), "SEM HORA");
-  display.setFont(&FreeSansBold9pt7b);
-  display.getTextBounds(dateBuf, 0, 0, &x1, &y1, &tw, &th);
-  display.setCursor(rightX - x1, CLOCK_Y + 19);
-  display.print(dateBuf);
-
-  // 3. Indicador da última sincronização à direita inferior (x=684..788, y=28..41)
-  // Reflete o resultado do último sync (NTP + HTTP), sem enganar o estado do rádio no deep sleep.
-  const bool syncOk = (c.syncState == SYNC_OK);
-  display.drawBitmap(rightX, CLOCK_Y + 29, syncOk ? WIFI_OK_BMP : WIFI_OFF_BMP, 16, 12,
-                     GxEPD_WHITE);
-
-  char statusBuf[16];
-  if (syncOk) {
-    if (c.syncTimeValid)
-      snprintf(statusBuf, sizeof(statusBuf), "%02u:%02u", (unsigned)c.syncHour,
-               (unsigned)c.syncMin);
-    else
-      statusBuf[0] = '\0';
-  } else if (c.syncState == SYNC_FAILED && c.syncTimeValid) {
-    snprintf(statusBuf, sizeof(statusBuf), "Falha %02u:%02u", (unsigned)c.syncHour,
-             (unsigned)c.syncMin);
-  } else {
-    snprintf(statusBuf, sizeof(statusBuf), "Offline");
-  }
-  if (statusBuf[0]) {
-    display.setFont(nullptr);  // fonte 5x7 nítida em 1-bit (6 px/caractere)
-    display.setTextSize(1);
-    display.setCursor(rightX + 20, CLOCK_Y + 32);
-    display.print(statusBuf);
-  }
 }
 
-// Full refresh completo (792x272): elimina qualquer ghosting acumulado.
-static void drawFrameFull() {
+static void drawOverlay(const ClockStamp &c) { drawClockOverlay(c); }
+
+// O painel mostra exatamente este .bin (com o canto de status de rtcLastClock)?
+// rtcFullFrameId = -1: estado desconhecido (mensagem, portal ou refresh interrompido).
+static bool panelShows(int id, uint32_t crc) { return rtcFullFrameId == id && rtcFullCrc == crc; }
+
+// Full refresh completo (792x272): elimina qualquer ghosting acumulado. stamp: canto de
+// status a desenhar (nullptr = o estado atual).
+static void drawFrameFull(const ClockStamp *stamp = nullptr) {
   displayOn(true);
   uint32_t t0 = millis();
-  ClockStamp clk = currentClock();
+  ClockStamp clk = stamp ? *stamp : currentClock();
   display.setFullWindow();
   display.fillScreen(GxEPD_WHITE);
   display.drawBitmap(0, 0, frame, W, H, GxEPD_BLACK);  // bit 1 = preto, igual ao .bin
-  if (isClockScreen()) drawClockOverlay(clk);
+  drawOverlay(clk);
+  rtcFullFrameId = -1;                                 // vidro em transição
   display.display(false);                              // refresh completo, sem fantasma
   LOG("Display: full refresh em %lu ms\n", millis() - t0);
-  if (isClockScreen()) {
-    rtcLastClock = clk;
-    rtcLastFullTs = timeValid() ? time(nullptr) : 0;
-    rtcFullFrameId = frameId();
-    rtcFullCrc = crc32(frame, FRAME_BYTES);
-  } else {
-    rtcLastClock.valid = false;
-    rtcFullFrameId = -1;
-    rtcFullCrc = 0;
-  }
+  rtcLastClock = clk;
+  rtcLastFullTs = timeValid() ? time(nullptr) : 0;
+  rtcFullFrameId = frameId();
+  rtcFullCrc = crc32(frame, FRAME_BYTES);
 }
 
-// Partial refresh regional apenas do relógio (x=576..792, y=0..48), sem piscar o resto da tela.
-// Como o deep sleep corta PIN_EPD_PWR (apagando a RAM 0x26/0x24 do SSD1683), quando o painel
-// estava desligado restauramos `frame + relógio anterior` em 0x26 via nextPageToPrevious() e
-// desenhamos o relógio novo em 0x24: o refresh diferencial só move os pixels alterados no relógio.
-static void drawClockPartial(const ClockStamp &nextClk) {
+// Partial refresh só do canto de status (relógio na tela 1, faixa nas outras), sem piscar
+// o resto da tela. Como o deep sleep corta PIN_EPD_PWR (apagando a RAM 0x26/0x24 do
+// SSD1683), quando o painel estava desligado restauramos `frame + canto anterior` em 0x26
+// via nextPageToPrevious() e desenhamos o canto novo em 0x24: o refresh diferencial só
+// move os pixels que mudaram. Só vale se o painel mostra mesmo o .bin atual.
+static void drawOverlayPartial(const ClockStamp &next) {
+  const int id = frameId();
+  if (rtcFullFrameId != id) return;
   uint32_t t0 = millis();
+  const Rect r = overlayRect();
   if (!displayReady) {
-    if (!readCache(frameId())) {
-      LOG("Partial: sem cache para restaurar fundo\n");
+    if (!readCache(id) || crc32(frame, FRAME_BYTES) != rtcFullCrc) {
+      LOG("Partial: cache diferente do painel, sem refresh parcial\n");
       return;
     }
     displayOn(false);  // initial=false: não faz limpeza cheia ao acordar do deep sleep
     display.setFullWindow();
     display.fillScreen(GxEPD_WHITE);
     display.drawBitmap(0, 0, frame, W, H, GxEPD_BLACK);
-    drawClockOverlay(rtcLastClock);
+    drawOverlay(rtcLastClock);
     display.nextPageToPrevious();  // sincroniza RAM 0x26 com o que está fisicamente no vidro
-    drawClockOverlay(nextClk);     // altera somente x=576..792, y=0..48
+    drawOverlay(next);             // altera só o canto de status
     // Durante o refresh o vidro fica num estado intermediário: se o guarda forçar o sono
-    // agora, o próximo ciclo vê valid=false e faz um full refresh em vez de um parcial
-    // diferencial sobre uma imagem que não é a real.
-    rtcLastClock.valid = false;
+    // agora, o próximo ciclo vê o estado desconhecido e faz um full refresh em vez de um
+    // parcial diferencial sobre uma imagem que não é a real.
+    rtcFullFrameId = -1;
     display.display(true);         // refresh diferencial parcial (~450 ms)
   } else {
-    drawClockOverlay(nextClk);
-    rtcLastClock.valid = false;    // idem
-    display.displayWindow(CLOCK_X, CLOCK_Y, CLOCK_W, CLOCK_H);
+    drawOverlay(next);
+    rtcFullFrameId = -1;           // idem
+    display.displayWindow(r.x, r.y, r.w, r.h);
   }
-  rtcLastClock = nextClk;          // concluído: volta a ser válido (nextClk.valid)
-  LOG("Display: partial refresh relogio (%02u:%02u) em %lu ms\n", (unsigned)nextClk.hour,
-      (unsigned)nextClk.min, millis() - t0);
+  rtcLastClock = next;
+  rtcFullFrameId = id;             // concluído
+  LOG("Display: partial refresh do status (%02u:%02u, sync %u) em %lu ms\n", (unsigned)next.hour,
+      (unsigned)next.min, (unsigned)next.syncState, millis() - t0);
 }
 
 static const char *WIFI_HINT = "Para configurar o Wi-Fi: segure EXIT e aperte RESET.";
 
 static void drawMessage(const char *title, const char *detail, const char *hint = nullptr) {
   displayOn(true);
-  rtcLastClock.valid = false;
   rtcFullFrameId = -1;
   display.setFullWindow();
   display.fillScreen(GxEPD_WHITE);
@@ -785,7 +885,6 @@ static void drawQr(esp_qrcode_handle_t qr) {
 
 static void drawWifiSetup(const char *apSsid, const char *apPass) {
   displayOn(true);
-  rtcLastClock.valid = false;
   rtcFullFrameId = -1;
   display.setFullWindow();
   display.fillScreen(GxEPD_WHITE);
@@ -828,7 +927,7 @@ static void drawWifiSetup(const char *apSsid, const char *apPass) {
 
 enum ShowMode {
   USE_FRESH_CACHE,  // botão: usa o cache se validado após a última publicação
-  CLOCK_TICK,       // timer de 1 min (forecast.bin): partial no relógio; Wi-Fi só em slot vencido
+  CLOCK_TICK,       // timer de 1 min (telas com relógio): partial no relógio; Wi-Fi só em slot vencido
   REVALIDATE,       // boot / timer em outras telas: GET condicional (If-None-Match)
   FORCE_DOWNLOAD,   // clique longo: ignora cache e ETag, fura o CDN, sempre redesenha (full)
 };
@@ -838,10 +937,38 @@ static void rememberShown(int id) {
   prefs.putUInt("shown_crc", crc32(frame, FRAME_BYTES));
 }
 
+// Vai ligar o Wi-Fi: mostra "Baixando" no canto de status antes, para quem olha a tela
+// saber que a atualização está em curso. Painel já com este .bin: só o canto (parcial).
+// Interativo e com o .bin ainda fora do painel: desenha o cache com "Baixando" já (o GET
+// vem depois). Sem cache: uma mensagem. Devolve true se o painel passou a mostrar o .bin.
+static bool showBusy(bool have, bool interactive) {
+  if (!hasCreds || wifiTried) return false;  // ensureWifi() não vai tentar, ou já tentou
+  ClockStamp busy = currentClock();
+  busy.syncState = SYNC_BUSY;
+  const int id = frameId();
+  if (have && panelShows(id, crc32(frame, FRAME_BYTES))) {
+    drawOverlayPartial(busy);
+    return false;
+  }
+  if (!interactive) return false;
+  if (have) {
+    drawFrameFull(&busy);
+    rememberShown(id);
+    return true;
+  }
+  drawMessage("Baixando a tela", "Conectando ao Wi-Fi...");
+  return false;
+}
+
 // Clique longo: baixa a versão mais recente da tela atual, sem cache nem ETag.
 static void forceRefresh() {
   const int id = frameId();
   LOG("Clique longo: download forcado de %s/%s\n", SPOTS[spotIdx], SCREENS[screenIdx]);
+  if (readCache(id) && panelShows(id, crc32(frame, FRAME_BYTES))) {
+    ClockStamp busy = currentClock();
+    busy.syncState = SYNC_BUSY;
+    drawOverlayPartial(busy);
+  }
   if (ensureWifi(true)) {
     String newEtag;
     uint32_t lastMod = 0;
@@ -891,6 +1018,8 @@ static void showCurrent(ShowMode mode, bool force) {
     if (have && timeValid() && !fresh && due != lastSlot(now)) {
       LOG("Publicacao atrasada (Last-Modified antes de HH:15): conferindo de novo\n");
     }
+    const bool interactive = mode == USE_FRESH_CACHE || (mode == REVALIDATE && force);
+    if (showBusy(have, interactive)) force = false;  // o cache já está no painel
     if (ensureWifi()) {
       String etag = have ? prefs.getString(key('e', id).c_str(), "") : "";
       String newEtag;
@@ -939,7 +1068,7 @@ static void showCurrent(ShowMode mode, bool force) {
   if (isClockScreen()) {
     now = time(nullptr);
     ClockStamp clk = currentClock();
-    bool rtcOutOfSync = !rtcLastClock.valid || (rtcFullFrameId != id) || (rtcFullCrc != curCrc);
+    bool rtcOutOfSync = !rtcLastClock.valid || !panelShows(id, curCrc);
     bool hourlyFullDue = !timeValid() || rtcLastFullTs == 0 ||
                          (now - rtcLastFullTs >= (time_t)FULL_REFRESH_INTERVAL_S);
 
@@ -952,7 +1081,7 @@ static void showCurrent(ShowMode mode, bool force) {
       return;
     }
     if (clockChanged(rtcLastClock, clk)) {
-      drawClockPartial(clk);
+      drawOverlayPartial(clk);
     } else {
       LOG("Relogio e tela inalterados: sem refresh\n");
     }
@@ -960,7 +1089,9 @@ static void showCurrent(ShowMode mode, bool force) {
   }
 
   if (!force && !contentChanged) {
-    LOG("Tela igual a que esta no painel: sem refresh\n");
+    ClockStamp st = currentClock();
+    if (panelShows(id, curCrc) && clockChanged(rtcLastClock, st)) drawOverlayPartial(st);
+    else LOG("Tela igual a que esta no painel: sem refresh\n");
     return;
   }
   drawFrameFull();
@@ -1047,7 +1178,7 @@ static void interactiveWindow() {
       ClockStamp clk = currentClock();
       if (clockChanged(rtcLastClock, clk)) {
         touchDeadline();
-        drawClockPartial(clk);
+        drawOverlayPartial(clk);
       }
     }
     esp_task_wdt_reset();
@@ -1147,6 +1278,7 @@ void setup() {
   spotIdx = prefs.getUChar("spot", 0) % N_SPOTS;
   screenIdx = prefs.getUChar("screen", 0) % N_SCREENS;
   hasCreds = loadCreds();
+  batteryPercent();  // antes do Wi-Fi: o rádio derruba a tensão da bateria
   LOG("\nAcordou: causa %d, %s / %s, Wi-Fi %s\n", (int)cause, SPOTS[spotIdx],
       SCREENS[screenIdx], hasCreds ? creds.ssid.c_str() : "(nao configurado)");
 

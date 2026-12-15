@@ -8,6 +8,11 @@ from surf.http import ProviderError
 from tests.helpers import NOW, forecast, om_result
 
 
+# The firmware only downloads the rendered .bin screens (no JSON parsing since v5 screens);
+# the budget just keeps forecast.json small for Pages and the history.
+BUDGET = 6500
+
+
 @pytest.fixture(params=["quebra-mar", "morro-do-maluf"])
 def fc(request):
     return forecast(request.param)
@@ -15,7 +20,7 @@ def fc(request):
 
 def test_output_is_small_and_complete(fc):
     raw = json.dumps(fc, ensure_ascii=False, separators=(",", ":"))
-    assert len(raw.encode()) < 5500  # ESP32-S3 / ArduinoJson budget (v5)
+    assert len(raw.encode()) < BUDGET
     assert fc["v"] == 5
     assert len(fc["blocks"]) == 4 and len(fc["tides"]) == 4
     assert fc["blocks"][0]["time"] == "15:00"
@@ -35,13 +40,17 @@ def test_output_is_small_and_complete(fc):
 def test_v5_output_with_14_days_is_under_budget(spot):
     fc = forecast(spot, days14=True)
     raw = json.dumps(fc, ensure_ascii=False, separators=(",", ":")).encode()
-    assert len(raw) < 5500
+    assert len(raw) < BUDGET
     assert len(fc["daily_forecast"]) == 14 and fc["daily_forecast"][0]["date"] == "15/12"
     assert fc["weather_now"] == {"temp_c": 27, "temp_min_c": 26, "temp_max_c": 33, "humidity_pct": 86,
                                  "uv_index": 1, "uv_label": "BAIXO", "condition": "NUBL", "desc": "NUBLADO",
                                  # Quebra-Mar is ~0.1 deg further west: sunrise rounds 1 min later
-                                 "sunrise": "05:12" if spot == "quebra-mar" else "05:11", "sunset": "18:48"}
+                                 "sunrise": "05:12" if spot == "quebra-mar" else "05:11", "sunset": "18:48",
+                                 "uv_max": 8, "uv_max_label": "M.ALTO", "uv_peak": "12h",
+                                 "pressure_hpa": 1009, "pressure_trend": "ESTAVEL"}
+    assert fc["facing"] == {"quebra-mar": 190, "morro-do-maluf": 145}[spot]
     n = fc["next24"]
+    assert len(n["wind"]) == 24 and len(n["wd"]) == 8 and all(isinstance(v, int) for v in n["wind"] + n["wd"])
     assert len(n["h"]) == len(n["score"]) == len(n["rain"]) == 8 and len(n["temp"]) == 24
     assert n["t0"] == fc["blocks"][0]["ts"] == fc["tide_24h"]["t0"]  # one time axis for waves and tide
     assert n["rain"] == [14, 15, 53, 75, 72, 63, 51, 35]  # max hourly chance in each 3 h block
@@ -52,7 +61,8 @@ def test_v5_output_with_14_days_is_under_budget(spot):
                                   "summary": "Qui 18/12 • 1.2-1.7m 13s SSE (CLÁSSICO)"},
                  fallback="x" * 80, metar_age_min=10, wind_source="METAR_SBST")
     worst["blocks"][0]["live"] = True
-    assert len(json.dumps(worst, ensure_ascii=False, separators=(",", ":")).encode()) < 5500
+    worst["weather_now"] = dict(fc["weather_now"], feels_c=31)  # the fixtures have no apparent_temperature
+    assert len(json.dumps(worst, ensure_ascii=False, separators=(",", ":")).encode()) < BUDGET
 
 
 def _lit(b, spot):
@@ -180,7 +190,7 @@ def test_cli_ensemble_fields_without_metar(tmp_path, monkeypatch):
     assert fc["confidence"] in ("ALTA", "MEDIA", "BAIXA")
     assert fc["tide_source"] == "HARM_SANTOS"
     assert not any(b.get("live") for b in fc["blocks"]) and "metar_age_min" not in fc
-    assert len(json.dumps(fc, ensure_ascii=False, separators=(",", ":")).encode()) < 5500
+    assert len(json.dumps(fc, ensure_ascii=False, separators=(",", ":")).encode()) < BUDGET
 
 
 def test_cli_uses_fresh_metar(tmp_path, monkeypatch):

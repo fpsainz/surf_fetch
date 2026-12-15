@@ -44,9 +44,10 @@ MARINE_URL = "https://marine-api.open-meteo.com/v1/marine"
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
 TRAINS = {"swell": "swell_wave", "swell2": "secondary_swell_wave", "wind_wave": "wind_wave"}
 MARINE_VARS = ",".join([f"{p}_{k}" for p in TRAINS.values() for k in ("height", "period", "direction")]
-                       + ["wave_height", "sea_level_height_msl"])
+                       + ["wave_height", "sea_level_height_msl", "sea_surface_temperature"])
 WIND_VARS = ("wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "pressure_msl")
-WX_HOURLY = ("temperature_2m", "weather_code", "relative_humidity_2m", "uv_index", "precipitation_probability")
+WX_HOURLY = ("temperature_2m", "weather_code", "relative_humidity_2m", "uv_index", "precipitation_probability",
+             "apparent_temperature")
 DAILY_VARS = ("temperature_2m_max", "temperature_2m_min", "precipitation_probability_max",
               "weather_code", "wind_speed_10m_max", "wind_direction_10m_dominant",
               "uv_index_max", "relative_humidity_2m_mean")
@@ -136,7 +137,8 @@ def _marine_member(payload: dict) -> dict[int, dict]:
         if not swells and ww is None:
             continue  # beyond this model's horizon: no wave data at all this hour
         out[t] = {"swells": swells, "wind_wave": ww,
-                  "sea": _at(_series(payload, "sea_level_height_msl"), i)}
+                  "sea": _at(_series(payload, "sea_level_height_msl"), i),
+                  "sst": _at(_series(payload, "sea_surface_temperature"), i)}
     return out
 
 
@@ -187,6 +189,8 @@ def parse(marine: dict[str, dict], weather: dict, *, datum_offset: float = 0.0) 
             only = eu or us
             swells, ww = only["swells"], only["wind_wave"]
 
+        # water temperature: only the ECMWF-based member has it (GFS-Wave: undefined)
+        sst = next((m["sst"] for m in (eu, us) if m and m.get("sst") is not None), None)
         wm = {k: w[t] for k, w in winds.items() if t in w and w[t]["kt"] is not None}
         pw = [(w["kt"], WEIGHTS[k]) for k, w in wm.items()]
         hours.append({
@@ -197,6 +201,7 @@ def parse(marine: dict[str, dict], weather: dict, *, datum_offset: float = 0.0) 
             "wind_dir": wdir([(w["dir"], WEIGHTS[k] * max(w["kt"], 0.1)) for k, w in wm.items()]),
             "gust_kt": wmean([(w["gust"], WEIGHTS[k]) for k, w in wm.items()]),
             "pressure_hpa": wmean([(w["p"], WEIGHTS[k]) for k, w in wm.items()]),
+            "water_c": sst,
             "members": {k: {"swells": v["swells"], "wind_wave": v["wind_wave"]} for k, v in mem.items()},
             "wind_members": {k: {"kt": w["kt"], "dir": w["dir"]} for k, w in wm.items()},
         })
@@ -232,7 +237,7 @@ def _blend_at(cols: dict[str, list], i: int, categorical: bool = False):
 
 def parse_weather(weather: dict) -> dict:
     """Hourly weather and the daily summary, ECMWF+GFS blended.
-    -> {"hourly": {ts: {"temp", "code", "rh", "uv", "pp"}},
+    -> {"hourly": {ts: {"temp", "code", "rh", "uv", "pp", "feels"}},
         "daily": [{"date", "tmax", "tmin", "rain", "code", "wind_kt", "wind_dir", "uv_max", "rh"}]}.
     Missing variables give empty/None fields."""
     weather = weather or {}
@@ -240,12 +245,13 @@ def parse_weather(weather: dict) -> dict:
     ts = hourly.get("time") or []
     temp, code = _pick(hourly, "temperature_2m"), _pick(hourly, "weather_code")
     rh, uv = _pick(hourly, "relative_humidity_2m"), _pick(hourly, "uv_index")
-    pp = _pick(hourly, "precipitation_probability")
+    pp, feels = _pick(hourly, "precipitation_probability"), _pick(hourly, "apparent_temperature")
     hours = {}
     if temp or code or rh or uv or pp:
         for i, t in enumerate(ts):
             hours[t] = {"temp": _blend_at(temp, i), "code": _blend_at(code, i, categorical=True),
-                        "rh": _blend_at(rh, i), "uv": _blend_at(uv, i), "pp": _blend_at(pp, i)}
+                        "rh": _blend_at(rh, i), "uv": _blend_at(uv, i), "pp": _blend_at(pp, i),
+                        "feels": _blend_at(feels, i)}
 
     daily = weather.get("daily") or {}
     dts = daily.get("time") or []

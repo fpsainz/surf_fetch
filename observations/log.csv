@@ -1,3 +1,6 @@
-obs_local,spot,size_min_m,size_max_m,score_0_10,wind_obs,tide_obs,note,source,pred_surf_min_m,pred_surf_max_m,pred_score,pred_wind
-2026-12-14T05:00-03:00,morro-do-maluf,0.3,0.6,4,terral/glassy,enchendo,"nada de mais, pranchao 9'6",video 14_12_26_Manha,0.51,0.76,4.8,Terral 1kt
-2026-12-14T12:30-03:00,morro-do-maluf,0.4,0.6,3,maral SE 6-9kt (METAR) mexido,,"estraga, crowd",video 14_12_26_Tarde,0.47,0.71,4.1,Maral 6kt
+obs_local,spot,size_min_m,size_max_m,score_0_10,wind_obs,tide_obs,note,source,pred_surf_min_m,pred_surf_max_m,pred_score,pred_wind,pred_run,wind_obs_dir,wind_obs_kt,wind_obs_gust,wind_obs_type,wind_src,size_src,obs_conf
+2026-12-14T05:00-03:00,morro-do-maluf,0.3,0.6,4,terral/glassy,enchendo,"nada de mais, pranchao 9'6",video 14_12_26_Manha,0.51,0.76,4.8,Terral 1kt,backtest,,,,,,,
+2026-12-14T12:30-03:00,morro-do-maluf,0.4,0.6,3,maral SE 6-9kt (METAR) mexido,,"estraga, crowd",video 14_12_26_Tarde,0.47,0.71,4.1,Maral 6kt,backtest,160,6,,Maral,METAR SBST 141600Z,,
+2026-12-15T04:51-03:00,morro-do-maluf,,,1,"NO fraco (relato do surfista), escuro, sem ondas visíveis",,"muito fraco, sem swell novo",video 15-12-26_4h51min,0.2,0.3,2.5,Terral 3kt,2026-12-15T04:32-03:00,,,,,,,baixa
+2026-12-15T09:10-03:00,morro-do-maluf,0.5,0.7,3,"nublado, mar sujo",,"longboard, séries na altura do joelho; surfista diz que o dia está em 0,7",video 15-12-26_9h10min,0.2,0.4,2.5,Maral 3kt,2026-12-15T05:44-03:00,150,6,,Maral,METAR SBST 151200Z,fala+frame,media
+2026-12-15T13:36-03:00,morro-do-maluf,0.3,0.5,2,"mexido, vento não citado no vídeo",,"séries pequenas, ~5 pessoas na água; surfista espera algo à tarde",video 15-12-26_13h36min,0.3,0.4,2.5,Maral 5kt,2026-12-15T05:44-03:00,240,4,,Lateral,METAR SBST 151700Z,frame,media

@@ -22,98 +22,73 @@ svg .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoi
 .tag { background: #000; color: #fff; font-size: 9px; font-weight: 700; padding: 1px 3px; letter-spacing: 0.05em; }
 .hdr { position: absolute; left: 12px; top: 6px; }   /* same (x, y) on the 3 screens */
 .pager { position: absolute; right: 12px; top: 12px; }  /* page indicator ● ○ ○ */
-.legend { position: absolute; display: flex; gap: 12px; align-items: center; font-weight: 600; font-size: 10px; }
-.legend span { display: flex; align-items: center; gap: 4px; }
-.alert { position: absolute; display: flex; align-items: center; justify-content: center; gap: 8px;
-         background: #000; color: #fff; font-weight: 700; white-space: nowrap; }
 
-/* ---------- 1. surf today: inverted header (clock slot) + hero + compasses/tides + 48h bars ---------- */
-.today .inv-hdr { position: absolute; left: 0; top: 0; width: 792px; height: 48px; background: #000; color: #fff; }
-.today .hl { position: absolute; left: 12px; top: 4px; width: 520px; height: 40px; display: flex; flex-direction: column; justify-content: center; }
-.today .htop { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.today .hname { font-weight: 700; font-size: 21px; line-height: 24px; letter-spacing: -0.01em; max-width: 240px; flex-shrink: 0; }
-.today .reg { font-weight: 600; font-size: 12px; line-height: 14px; padding-left: 8px; border-left: 1px solid #fff; max-width: 260px; }
-.today .halert { display: flex; align-items: center; gap: 4px; background: #fff; color: #000; font-weight: 700; font-size: 10.5px;
-                 height: 19px; padding: 0 7px; border-radius: 10px; max-width: 270px; min-width: 0; }
-.today .halert svg { flex: none; }
-.today .hsub { font-weight: 600; font-size: 10.5px; line-height: 14px; display: flex; align-items: center; gap: 6px; margin-top: 1px; white-space: nowrap; }
-.today .inv-hdr .pager { position: absolute; left: 538px; top: 20px; right: auto; }
-.today .clock-sep { position: absolute; left: 572px; top: 8px; width: 1px; height: 32px; background: #fff; }
-.today .clock-slot { position: absolute; left: 576px; top: 0; width: 216px; height: 48px; background: #000; }
+/* ---------- 1. surf today: verdict now | weather + UV | focus day 06h-21h (wind, tide, waves) ---------- */
+/* Big numbers in Barlow Condensed; x=576..792, y=0..48 stays blank: the ESP32 draws clock,
+   date, Wi-Fi and battery there, black on white. */
+.bc, .today .verdict, .today .hnow, .today .wxs .big { font-family: "Barlow Condensed"; font-weight: 700; }
+.today .left { position: absolute; left: 0; top: 0; width: 248px; height: 272px; padding: 66px 0 0 16px; }
+.today .krow { display: flex; align-items: center; gap: 6px; height: 13px; }
+.today .kicker { font-size: 11px; letter-spacing: 0.06em; white-space: nowrap; }
+.today .verdict { font-size: 58px; line-height: 58px; margin-top: 3px; width: 232px; letter-spacing: 0; }
+.today .hnow { font-weight: 600; font-size: 38px; line-height: 40px; font-variant-numeric: tabular-nums; }
+.today .hnow small { font-size: 20px; margin-left: 4px; }
+.today .wbox { position: absolute; left: 16px; top: 190px; height: 28px; padding: 0 9px; border: 2px solid #000;
+               border-radius: 4px; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.today .wbox span { font-weight: 600; font-size: 13px; }
+.today .wbox b { font-weight: 700; font-size: 15px; }
+.today .facts { position: absolute; left: 16px; top: 233px; display: flex; gap: 22px; }
+.today .facts span { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 18px; white-space: nowrap; }
+.today .wxs { position: absolute; left: 250px; top: 6px; width: 310px; height: 40px; display: flex; align-items: center; }
+.today .wxs .cell { flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }
+.today .wxs i { width: 2px; height: 30px; background: #000; }
+.today .wxs .big { font-size: 34px; line-height: 34px; }
+.today .wxs .txt { font-weight: 600; font-size: 12px; line-height: 14px; }
+.today .wxs svg, .today .facts svg, .today .wbox svg { flex: none; }
+.today svg text.hv { font-family: "Barlow Condensed"; font-weight: 700; }
+.today .pager { display: none; }
+.today .swtag { display: flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; margin-left: 2px;
+                border: 1.5px solid #000; border-radius: 9px; font-weight: 700; font-size: 11px; letter-spacing: 0.02em; white-space: nowrap; }
+.today .swtag svg { flex: none; }
 
-.today .mid { position: absolute; left: 0; top: 48px; width: 792px; height: 114px; display: flex; align-items: stretch; }
-.today .vdiv { width: 1px; background: #000; margin: 7px 0; flex: none; }
-.today .hdiv { position: absolute; left: 0; top: 162px; width: 792px; height: 1px; background: #000; }
-
-.today .left { width: 272px; padding: 6px 10px 4px 12px; display: flex; flex-direction: column; justify-content: space-between; flex: none; }
-.today .krow { display: flex; align-items: center; gap: 6px; }
-.today .now { display: flex; align-items: center; gap: 8px; margin-top: 1px; }
-.today .wave-ic { flex: none; }
-.today .hero { font-weight: 700; font-size: 42px; line-height: 44px; letter-spacing: -0.025em; width: 198px; }
-.today .hero small { font-size: 22px; letter-spacing: 0; margin-left: 1px; }
-.today .qrow { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
-.today .stars { flex: none; }
-.today .qlvl { font-weight: 700; font-size: 13px; letter-spacing: 0.02em; max-width: 112px; }
-.today .sc-pill { font-weight: 700; font-size: 10px; padding: 1px 5px; border: 1px solid #000; border-radius: 8px; font-variant-numeric: tabular-nums; flex: none; }
-.today .sc-pill.good { background: #000; color: #fff; }
-.today .detail { font-weight: 600; font-size: 10px; line-height: 13px; width: 250px; }
-
-.today .mod { padding: 6px 8px 4px; display: flex; flex-direction: column; flex: none; }
-.today .mod-sw { width: 176px; }
-.today .mod-wd { width: 176px; }
-.today .mod-td { width: 165px; padding-right: 10px; }
-.today .mhd { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 10px; letter-spacing: 0.06em; margin-bottom: 3px; }
-.today .mhd .trend { font-size: 9px; letter-spacing: 0.02em; }
-.today .cbody { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
-.today .compass { flex: none; }
-.today .cdata { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.today .cbig { font-weight: 700; font-size: 24px; line-height: 25px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.today .cdir { font-weight: 700; font-size: 12px; line-height: 14px; font-variant-numeric: tabular-nums; width: 82px; }
-.today .csub { font-weight: 600; font-size: 10px; line-height: 13px; font-variant-numeric: tabular-nums; width: 82px; }
-.today .wbadge { display: inline-block; align-self: flex-start; font-weight: 700; font-size: 9.5px; line-height: 12px; padding: 1px 4px; border: 1px solid #000; border-radius: 3px; }
-.today .wbadge.off { background: #000; color: #fff; }
-
-.today .tides { display: flex; flex-direction: column; gap: 4px; margin-top: 3px; }
-.today .trow { display: flex; align-items: center; gap: 5px; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
-.today .trow svg { flex: none; }
-.today .trow .tt { font-weight: 700; width: 34px; }
-.today .trow .tk { font-weight: 600; font-size: 9.5px; flex: 1; }
-.today .trow .th { font-weight: 700; text-align: right; }
-
-.today .b48-bar { position: absolute; left: 12px; right: 10px; top: 165px; height: 13px; display: flex; align-items: center; justify-content: space-between; }
-.today .b48-title { font-weight: 700; font-size: 9.5px; letter-spacing: 0.06em; }
-.today .b48-leg { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: 9.5px; }
-.today .b48-leg span { display: flex; align-items: center; gap: 4px; }
-
-/* ---------- 2. surf 14 days ---------- */
-.d14 .legend { right: 48px; top: 11px; }
-.d14 .alert { left: 8px; right: 8px; top: 46px; height: 24px; border-radius: 12px; font-size: 14px; }
-
-/* ---------- 3. weather, 3 columns ---------- */
-.wx .rule { position: absolute; top: 10px; height: 252px; width: 1px; background: #000; }
-.wx h2 { position: absolute; top: 10px; font-weight: 700; font-size: 10px; letter-spacing: 0.06em; white-space: nowrap; }
-.wx h2 small { font-weight: 600; font-size: 9px; letter-spacing: 0.02em; margin-left: 6px; }
-.wx .c1 { position: absolute; left: 0; top: 0; width: 262px; height: 272px; padding: 47px 10px 0 12px; }
-.wx .nowrow { display: flex; align-items: center; gap: 10px; margin-top: 3px; height: 82px; }
-.wx .nowrow .txt { display: flex; flex-direction: column; min-width: 0; }
-.wx .temp { font-weight: 700; font-size: 46px; line-height: 46px; letter-spacing: -0.03em; }
-.wx .desc { font-weight: 700; font-size: 12px; margin-top: 4px; width: 172px; }
-.wx .minmax { font-weight: 600; font-size: 12px; margin-top: 2px; }
-.wx hr { border: 0; border-top: 1px solid #000; margin: 6px 0 0; width: 240px; }
-.wx .grid { display: grid; grid-template-columns: 112px 128px; grid-auto-rows: 58px; margin-top: 6px; }
-.wx .cell .k { font-weight: 700; font-size: 9px; letter-spacing: 0.03em; }
-.wx .cell .v { font-weight: 700; font-size: 18px; margin-top: 7px; white-space: nowrap; display: flex; align-items: center; gap: 4px; }
-.wx .cell .v.sun { font-family: "JetBrains Mono"; font-size: 15px; gap: 3px; }
-.wx .cell .v svg, .today .swell svg, .seg, .alert svg { flex: none; }
-.wx .cell .v.sun svg + b { margin-right: 6px; }
-.wx .c3 { position: absolute; left: 531px; top: 0; width: 261px; height: 272px; }
-.wx .days { position: absolute; left: 10px; right: 8px; top: 30px; }
-.wx .day { height: 33px; display: flex; align-items: center; }
-.wx .day .dn { width: 50px; font-weight: 700; font-size: 12px; }
-.wx .day .ic { width: 22px; display: flex; }
-.wx .day .tmin { width: 30px; text-align: right; margin-right: 6px; font-weight: 600; font-size: 12px; }
-.wx .day .bar { flex: 1; height: 10px; border: 1px solid #000; border-radius: 5px; position: relative; }
-.wx .day .bar b { position: absolute; top: -1px; bottom: -1px; background: #000; border-radius: 5px; }
-.wx .day .tmax { width: 32px; margin-left: 6px; font-weight: 700; font-size: 12px; }
-.wx .day .rain { width: 36px; text-align: right; font-weight: 700; font-size: 12px; }
+/* ---------- 2. surf 14 days: best day | count on top, 14-day calendar below ---------- */
+/* x=576..792, y=0..48 stays blank: the ESP32 draws the clock, as on screen 1 */
+.d14 .best { position: absolute; left: 250px; top: 6px; width: 318px; height: 40px; display: flex;
+             align-items: center; justify-content: space-evenly; }
+.d14 .best .cell { display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.d14 .best i { width: 2px; height: 30px; background: #000; }
+.d14 .best .big { font-family: "Barlow Condensed"; font-weight: 700; font-size: 32px; line-height: 32px; }
+.d14 .best .txt { font-weight: 600; font-size: 12px; line-height: 14px; }
+.d14 .best svg { flex: none; }
+.d14 svg text.hv { font-family: "Barlow Condensed"; font-weight: 700; }
+.d14 .pager { display: none; }
+/* ---------- 3. weather: now | next 24 h | next 7 days, no section labels ---------- */
+/* x=576..792, y=0..48 stays blank: the ESP32 draws the clock, as on screens 1 and 2 */
+.wx .pager { display: none; }
+.wx .tl { position: absolute; left: 0; top: 0; width: 250px; padding: 54px 0 0 16px; }
+.wx .desc { font-weight: 700; font-size: 18px; line-height: 22px; width: 232px; }
+.wx .nowrow { display: flex; align-items: center; gap: 8px; height: 88px; margin-top: 4px; }
+.wx .nowrow svg { flex: none; }
+.wx .big { font-family: "Barlow Condensed"; font-weight: 700; font-size: 96px; line-height: 88px;
+           font-variant-numeric: tabular-nums; }
+.wx .deg { display: flex; flex-direction: column; justify-content: space-between; height: 76px; margin-left: -2px; }
+.wx .deg b { font-family: "Barlow Condensed"; font-weight: 700; font-size: 44px; line-height: 40px; }
+.wx .deg span { display: flex; align-items: center; gap: 2px; font-weight: 700; font-size: 15px; white-space: nowrap;
+                font-variant-numeric: tabular-nums; }
+.wx .ln { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 15px; margin-top: 7px;
+          white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wx .ln svg { flex: none; }
+.wx .ln b { font-weight: 700; }
+.wx .ln em { font-style: normal; margin-left: 14px; display: flex; align-items: center; gap: 6px; }
+.wx .wnow { position: absolute; left: 14px; top: 218px; display: flex; align-items: center; gap: 8px; }
+.wx .wnow svg { flex: none; }
+.wx .wnow .t1 { font-weight: 700; font-size: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wx .wnow .t2 { font-weight: 600; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wx .wxs { position: absolute; left: 250px; top: 6px; width: 318px; height: 40px; display: flex; align-items: center; }
+.wx .wxs .cell { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.wx .wxs i { width: 2px; height: 30px; background: #000; flex: none; }
+.wx .wxs .big { font-size: 34px; line-height: 34px; }
+.wx .wxs .txt { font-weight: 600; font-size: 12px; line-height: 14px; font-variant-numeric: tabular-nums; }
+.wx .wxs svg { flex: none; }
+.wx svg text.hv { font-family: "Barlow Condensed"; font-weight: 700; }
 .wx .none { position: absolute; font-weight: 700; font-size: 12px; text-align: center; letter-spacing: 0.04em; }

@@ -29,3 +29,6 @@ calibration/
 # Scrapy Surfline: ambiente virtual e CSVs temporarios
 scrapy_surfline/.venv/
 scrapy_surfline/*.csv
+
+# Claude Code: permissões locais da máquina
+.claude/settings.local.json

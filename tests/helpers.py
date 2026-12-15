@@ -14,7 +14,7 @@ NOW = datetime(2026, 12, 14, 16, 28, tzinfo=ZoneInfo(TZ))  # inside the fixtures
 # timezone=America/Sao_Paulo): MFWAM ends 2026-12-23 21h, GFS-Wave covers all.
 NOW14 = datetime(2026, 12, 15, 7, 40, tzinfo=ZoneInfo(TZ))
 EXTRA_KEYS = ("tide_trend", "best_window_today", "best_window_tomorrow",
-              "weather_now", "swell_alert", "daily_forecast", "next24", "next48", "tide_24h", "day")
+              "weather_now", "swell_alert", "swell_alerts", "daily_forecast", "next24", "next48", "tide_24h", "day")
 SPOTS = json.loads((ROOT / "spots.json").read_text())
 
 
@@ -48,6 +48,7 @@ def forecast(spot="quebra-mar", live=None, days14=False, now=None):
         surf_fetch.apply_tide_model(dict(cfg), res)
     q = quality.analyze(res, quality.profile_from_cfg(cfg), TZ, now, live_wind=live)
     extra = {k: q[k] for k in EXTRA_KEYS}
+    extra["facing"] = cfg.get("facing")
     if cfg.get("region"):
         extra["region"] = cfg["region"]
     fc = model.build_output(spot=cfg["name"], source=res["source"], blocks=q["blocks"],

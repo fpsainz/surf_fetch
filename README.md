@@ -190,21 +190,23 @@ módulo para calibrar sem mexer na lógica.
    - **Horizonte:** em Santos o MFWAM vai até ~10 dias e o GFS-Wave cobre os 14. No fim
      da janela o dado é **só do modelo americano**. Se algum dia ficar sem modelo de
      onda, os campos de onda vêm `null` e se preenchem sozinhos conforme os dias avançam.
-9. **Alerta de swell (`swell_alert`):** varre toda a série, do agora até o fim do
-   horizonte, atrás do próximo evento relevante.
+9. **Alertas de swell (`swell_alerts`):** varre toda a série atrás dos swells relevantes
+   **da semana de tendência** (dias 8 a 14; hoje é o dia 1).
    - **Hora relevante:** nota ≥ 6.5, ou `surf_max` ≥ 1.0 m **com período ≥ 8 s**. O piso
      de período evita alarme falso com mar de vento de frente fria: no Maluf, em 17/12, o
      modelo dá 0.8–1.2 m com 5–6 s, e isso não é swell. Para a regra literal, só de
      altura, basta `ALERT_MIN_PERIOD_S = 0` em `quality.py`.
-   - **Evento:** horas relevantes a menos de 6 h uma da outra formam um evento só.
-   - **Qual evento entra:** como as próximas 6 h já aparecem nos blocos, vale o primeiro
-     evento que passa delas. Um evento que acaba dentro dessas 6 h só é mostrado se não
-     houver outro depois. `active: true` indica que o swell já está acontecendo agora.
-   - **Pico reportado:** a maior nota do evento (desempate pela energia), de preferência
-     em hora com luz.
-   - **Confiança:** a da hora de pico, limitada pela antecedência: no máximo `MEDIA` a
-     partir de 4 dias, `BAIXA` a partir de 7.
-   - Sem evento no horizonte, `swell_alert` vem `null`.
+   - **Evento:** horas relevantes a menos de 6 h uma da outra formam um evento só,
+     descrito pelo **pico** (a maior nota, desempate pela energia, de preferência em hora
+     com luz).
+   - **Só dias 8 a 14** (decisão do usuário, 12/2026): o alerta avisa com antecedência.
+     Um swell com pico nos dias 1–7 nunca vira alerta, e o alerta de um swell vale até o
+     fim do dia 8; quando ele chega ao dia 7, some. **Todos** os swells da semana de
+     tendência entram na lista, em ordem.
+   - **Confiança:** a da hora de pico, limitada pela antecedência; a 7 dias ou mais, no
+     máximo `BAIXA`.
+   - `swell_alert` continua no JSON com o primeiro da lista (ou `null`), para quem lê um
+     alerta só (renderer Pillow, página web).
 
 ## Formato do `forecast.json` (schema `v: 5`, ~4,9 KB, limite testado < 5,5 KB)
 
@@ -230,21 +232,31 @@ módulo para calibrar sem mexer na lógica.
   "best_window_tomorrow": {"window": "05h-09h", "...": "..."},
   "weather_now": {"temp_c": 27, "temp_min_c": 26, "temp_max_c": 33, "humidity_pct": 86,
                   "uv_index": 1, "uv_label": "BAIXO", "condition": "NUBL", "desc": "NUBLADO",
-                  "sunrise": "05:11", "sunset": "18:48"},
-  "swell_alert": {"date_label": "Qui 18/12", "days_away": 3, "ts": 1797615000, "active": false,
+                  "sunrise": "05:11", "sunset": "18:48", "feels_c": 29,
+                  "uv_max": 8, "uv_max_label": "M.ALTO", "uv_peak": "12h",
+                  "pressure_hpa": 1009, "pressure_trend": "ESTAVEL"},
+  "water_c": 27,
+  "facing": 145,
+  "swell_alert": {"date_label": "Qua 23/12", "days_away": 8, "ts": 1797615000, "active": false,
                   "h_min": 1.2, "h_max": 1.7, "period": 13, "direction_cardinal": "S",
-                  "score": 6.8, "rating": "BOM", "confidence": "MEDIA",
-                  "summary": "Qui 18/12 • 1.2-1.7m 13s S (BOM)"},
+                  "score": 6.8, "rating": "BOM", "confidence": "BAIXA",
+                  "summary": "Qua 23/12 • 1.2-1.7m 13s S (BOM)"},
+  "swell_alerts": ["... a mesma forma de swell_alert, um por swell dos dias 8 a 14"],
   "daily_forecast": [
     {"date": "15/12", "temp_min": 26, "temp_max": 33, "precip_prob": 87, "condition": "CHUVA",
-     "surf_max": 0.4, "period": 7, "swell_card": "SE", "best_score": 2.5, "storm": true}
+     "surf_max": 0.4, "period": 7, "swell_card": "SE", "best_score": 2.5, "w": 4, "wt": "M",
+     "storm": true}
   ],
   "next24": {"t0": 1797325200, "h": [0.7, 0.6, 0.6, 0.6, 0.4, 0.6, 0.6, 0.6],
              "score": [3.9, 4.2, 4.3, 3.0, 2.5, 4.1, 4.2, 3.1], "temp": [26, 27, 29, "... 24 valores"],
-             "rain": [14, 15, 53, 75, 72, 63, 51, 35]},
+             "rain": [14, 15, 53, 75, 72, 63, 51, 35], "wind": [3, 3, 3, "... 24 valores (kt)"],
+             "wd": [257, 175, 115, 122, 56, 262, 335, 321]},
   "tide_24h": {"t0": 1797325200, "h_cm": [113, 117, 112, "... 25 valores"]},
   "day": {"label": "HOJE", "t0": 1797325200, "h": [0.3, 0.3, 0.3, "... 16 valores"],
+          "lo": [0.2, 0.2, 0.2, "... 16 (base da faixa na arrebentação)"],
           "s": [2.5, 2.5, 2.5, 2.5, 2.5, 2.5], "tide": [113, 117, 112, "... 16 valores"],
+          "w": [3, 3, 3, "... 16 valores (kt)"], "wd": [300, 247, 225, "... 16 (graus, de onde vem)"],
+          "wt": ["T", "L", "L", "... 16 (Terral/Lateral/Maral)"],
           "periods": [{"lo": 0.2, "hi": 0.3, "s": 2.5, "p": 7, "c": "SE", "w": 3, "wt": "Terral"},
                       "... TARDE, FIM DE TARDE"]},
   "metar_age_min": 12,
@@ -252,6 +264,16 @@ módulo para calibrar sem mexer na lógica.
 }
 ```
 
+- **Para a tela Tempo (dez/2026):**
+  - `weather_now.feels_c`: sensação térmica da hora (`apparent_temperature` do Open-Meteo);
+    só vem quando o modelo manda.
+  - `weather_now.uv_max`/`uv_max_label`/`uv_peak`: o maior UV horário de hoje e a hora dele.
+  - `weather_now.pressure_hpa`/`pressure_trend`: pressão ao nível do mar da hora e a
+    tendência de 3 h (`CAINDO`/`SUBINDO` a partir de ±1 hPa, senão `ESTAVEL`).
+  - `next24.wind` (vento médio hora a hora, kt, 24 valores) e `next24.wd` (direção de onde
+    vem, uma por bloco de 3 h).
+  - `facing`: para onde a praia olha (graus, do `spots.json`), para classificar o vento em
+    terral, lateral ou maral na tela.
 - **Novo no v5** (as telas desenham só a partir deste JSON):
   - `weather_now` passou a ter `temp_c`, `temp_min_c`/`temp_max_c` (a faixa de hoje),
     `humidity_pct`, `uv_index`, `uv_label`, `condition`, `desc` (condição legível,
@@ -454,11 +476,12 @@ headless (Playwright), no padrão de displays e-ink comerciais como o TRMNL
   - A página carrega de um host virtual (`http://surf.local/`) respondido pelo próprio
     Playwright. As fontes vêm de `fonts/` e qualquer outra requisição é bloqueada, então
     o render é 100% offline.
-- **Um único Chromium por execução:** viewport 792x272, `device_scale_factor=1`, um
-  contexto reaproveitado para todos os picos e telas (≈0,3 s por tela).
-- **1-bit determinístico:** o screenshot passa por um limiar fixo (`THRESHOLD = 150`),
-  sem dithering. Os `<pattern>` SVG de 25% (1 pixel preto por célula 2x2) chegam exatos
-  ao `.bin`, e o texto fica nítido. Os rótulos dos gráficos (ondas, picos e vales de maré,
+- **Um único Chromium por execução:** viewport 792x272, `device_scale_factor=4`, um
+  contexto reaproveitado para todos os picos e telas.
+- **1-bit determinístico e nítido:** o screenshot em 4x é reduzido para 792x272 pela
+  média de cada bloco 4x4 e passa por um limiar fixo (`THRESHOLD = 165`), sem dithering.
+  Curvas, setas e números grandes saem sem "escadinha"; os `<pattern>` SVG de 25% (1 pixel
+  preto por célula 2x2) chegam exatos ao `.bin`, e o texto pequeno mantém o peso. Os rótulos dos gráficos (ondas, picos e vales de maré,
   "agora") escolhem a posição livre de colisões, com larguras medidas na própria fonte
   (Pillow + raqm, com `tnum`).
 - **Ajuste fino do CSS:** `--save-html` grava `forecast.html`, `forecast_14d.html` e
@@ -484,80 +507,93 @@ glifos da fonte.
 Cada tela tem um assunto só: as telas de surf não repetem dados de tempo, e a de tempo
 não mostra onda nem maré.
 
-**Regra do alerta (telas 1 e 2):** a faixa/pílula de alerta de swell só aparece quando
-`swell_alert` não é `null`. Sem alerta, o topo fica limpo: não há texto de "sem alerta".
+**Regra do alerta (telas 1 e 2):** só aparece quando há alerta (swell dos dias 8 a 14).
+Sem alerta, nada é desenhado: não há texto de "sem alerta".
 
 **Comum às 3 telas:** nome do pico e subtítulo na **mesma posição** (12, 6) em todas
-(um teste confere que a linha do nome sai idêntica pixel a pixel). No canto superior
-direito fica o **indicador de página**: `● ○ ○` (surf hoje), `○ ● ○` (14 dias) e
-`○ ○ ●` (tempo).
+(um teste confere que a linha do nome sai idêntica pixel a pixel). No alto, à direita,
+o canto é do relógio nas 3 telas: o firmware desenha hora, data e status
+(`x=576..792, y=0..48`). O Python deixa essa área livre, e um teste confere.
 
-**Tela 1: Surf hoje (`forecast.bin`), 792x272**, no estilo do Waves:
-1. **Cabeçalho:** nome do pico, dia e hora da coleta, fonte, a **temperatura atual
-   discreta** (`27°C`) e `CONF ●●○`; à direita, a pílula preta do alerta, se houver.
-2. **Coluna esquerda:**
-   - **Agora:** bloco atual com a altura em fonte gigante e a **escala de condição em 4
-     blocos** (`■□□□` RUIM, `■■□□` REGULAR, `■■■□` BOM, `■■■■` MUITO BOM; nota < 4, < 6,
-     < 8, ≥ 8). Sem estrelas nem nota decimal. Abaixo, a seta com direção e período
-     (`SE 7s`) e o vento relativo (`3kt LATERAL`), com `LIVE` quando vem do METAR;
-   - uma linha com energia, maré e rajada;
-   - **3 mini-blocos de período** do dia em foco: MANHÃ, TARDE e FIM DE TARDE, cada um
-     com faixa de altura (`0.4–0.6m`), mini-barra de 4 blocos e swell/vento
-     (`SSE 7s · 3kt Maral`).
-     - O melhor período ganha **borda grossa**, e fica **invertido em preto** só se for
-       BOM ou MUITO BOM.
-     - Empate não destaca nenhum.
-     - Período de hoje que já passou fica tracejado, com `PASSOU`, e não concorre.
-3. **Coluna direita: um único gráfico do dia em foco, 06h–21h** (`HOJE · 06h–21h` ou
-   `AMANHÃ · 06h–21h` no topo), sem gastar espaço com a madrugada. Rótulos a cada 3 h,
-   com pílula preta nas horas da melhor janela do dia, e uma escala em metros comum a
-   ondas e maré, com guias pontilhadas em `0.5m` e `1.0m`.
-   - **Ondas:** linha sólida grossa (3 px) hora a hora (`day.h`), com um círculo a cada
-     3 h: **cheio** se a nota for ≥ 6.0, **vazado** abaixo disso. A altura fica sobre
-     cada círculo, com halo branco.
-   - **Maré:** curva suave do `day.tide` com área em **pontilhado de 25%** (1 pixel preto
-     a cada 4) até o eixo, contorno tracejado fino e círculo sólido em **agora**, quando
-     o agora cai na janela.
-   - **Rótulos de pico e vale** (`06:53 1.2m`): os extremos saem da própria curva horária
-     e são ajustados ao horário harmônico exato de `tides`, quando há um a menos de 1 h.
-     Cada rótulo escolhe o lado que não colide.
-   - Legenda discreta no topo: `— Ondas (m)  -- Maré (m)`.
+**Tela 1: Surf hoje (`forecast.bin`), 792x272.** Números grandes em Barlow Condensed;
+o indicador de página fica só no HTML (escondido), porque o canto é do relógio.
+1. **Topo:**
+   - **Cabeçalho:** nome do pico e `CONF ●●○` (a hora da coleta fica no status do relógio e na linha AGORA).
+   - **Tempo agora e UV** (`x=256..568`), em duas metades iguais separadas por um traço:
+     ícone da condição, `27°` grande, `nublado` / `26°–33°`; ícone de sol, `UV 1`
+     grande, `índice` / `baixo`.
+   - **Área do relógio:** `x=576..792, y=0..48` fica em branco. O firmware desenha ali,
+     em preto sobre branco, a hora grande e, à direita dela, a data e a linha
+     Wi-Fi · hora do sync · bateria, com refresh parcial a cada minuto.
+2. **Coluna esquerda (o veredito):**
+   - `AGORA · 06–09h` e, quando há alerta, uma etiqueta contornada `⚠ SWELL QUA 23` ao
+     lado (os detalhes ficam na tela 2). O vento medido pelo METAR entra no cálculo, sem
+     selo na tela. Abaixo, o **veredito** gigante
+     (`RUIM`, `REGULAR`, `BOM`, `MUITO BOM`; nota < 4, < 6, < 8, ≥ 8) e a **altura
+     agora** (`0,2–0,3 m`), com vírgula decimal.
+   - **Melhor janela de hoje** numa caixa contornada (`★ Melhor 09h–12h · BOM`), só se
+     a nota dela for ≥ 4. Abaixo disso, a caixa mostra o **próximo dia bom**
+     (`Próximo bom  Sáb 26 · 0,6 m`), ou `Sem dia bom em 14 dias`.
+   - Swell agora (`SE 7s`) e a **temperatura da água** (`water_c`), quando houver.
+3. **Gráfico do dia em foco, 06h–21h** (`x=256..768`, 16 colunas de 32 px no grid de
+   pixel):
+   - **Vento a cada 3 h**, acima das ondas: seta-ponteiro apontando para onde o vento
+     vai, em 3 tamanhos pela força (12/14/18 px para < 8, 8–15, > 15 kt), no mesmo código da
+     tela Tempo: **preta no terral**, **metade direita preta na lateral** e branca no
+     maral (`day.wt`), com `N kt` e a direção (`SSE`) embaixo.
+   - **Ondas:** uma barra por hora (`day.h`); as barras da **melhor janela** ficam
+     pretas (só quando a janela aparece na coluna esquerda). A altura vai **dentro** da
+     barra a cada 3 h (branca na barra preta), ou acima dela se a barra for baixa.
+   - **Maré ao fundo:** curva do `day.tide` com área em **pontilhado de 25%** atrás das
+     barras, e os extremos marcados com um ponto e `seca 12h59` / `cheia 18h36` (ajustados
+     ao horário harmônico de `tides` quando há um a menos de 1 h). O rótulo fica sob o ponto, sobre
+     uma caixa branca que apaga as barras atrás; a curva começa 26 px acima da base para a
+     seca nunca cair sobre a linha do eixo.
+   - Linha vertical `AGORA` na hora da coleta.
    - O motor Pillow (fallback) mantém o desenho anterior, que usa `next24`/`tide_24h`.
 
-**Tela 2: Surf 14 dias (`forecast_14d.bin`), 792x272**, sem classificação subjetiva:
-1. **Cabeçalho:** nome do pico, `SURF 14 DIAS` com a hora da coleta e a legenda
-   `— Onda (m)  -- Temp máx (°C)` desenhada com amostras de linha.
-2. **Faixa de alerta de swell** em toda a largura, **só quando há alerta**: preta, com
-   aviso, data, prazo, ondulação, rating e confiança.
-3. **Gráfico de linhas ao longo dos 14 dias:**
-   - **Onda:** linha sólida grossa do `surf_max`, com a área até o eixo no mesmo
-     **pontilhado de 25%** da maré, e círculos com o valor (`0.9m`) sobre cada ponto.
-     O valor tem halo branco e, se encostaria numa guia pontilhada, sobe para ficar
-     inteiro acima dela. O **dia do alerta** ganha um círculo maior com anel e a data
-     invertida.
-   - **Temp máx:** linha tracejada fina numa faixa acima, com escala própria e o valor
-     (`30°`) em cada ponto.
-   - **Embaixo do eixo, por dia:** seta vetorial da direção do swell (do `swell_card`),
-     direção e período (`S 9s`) e a data (`Seg 14`).
-   - **Fins de semana** (`Sáb`/`Dom`) com contorno fino em volta da data, e uma linha
-     vertical pontilhada sutil separando a 1ª semana da 2ª.
-   - **Eixo Y:** guias pontilhadas a cada 0.5 m; a margem esquerda de 50 px garante que
-     `1.0m`/`0.5m` não sejam cortados.
+**Tela 2: Surf 14 dias (`forecast_14d.bin`), 792x272**: quais dias valem a pena.
+1. **Topo:** nome do pico (sem a hora da coleta, que fica no status do relógio); ao centro (`x=250..568`), o **melhor dia**
+   (`★ Dom 27`, `melhor dia 0,6 m`) e **quantos dias valem o surf** (`best_score ≥ 4`); à
+   direita, o relógio do firmware, como na tela 1.
+2. **Calendário de 14 colunas** (54 px cada), de cima para baixo:
+   - **Dia** (`Hoje`, `Qua 16`, ...). Sábado e domingo ficam numa **moldura pontilhada**
+     que vai do dia até o swell.
+   - **Tempo:** ícone só em contorno (sol, nuvem, nuvem com gotas ou com raio) com a
+     **máxima dentro** (`33°`); sem dado de tempo, sem ícone.
+   - **Onda:** barra do `surf_max` com o valor dentro (acima, se a barra for baixa),
+     **preta nos dias que valem a pena**. Escala até 1,2× o maior valor, mínimo 0,8 m.
+   - **Swell:** seta em contorno apontando para onde ele vai e `SSE 9s`.
+3. **Semana de tendência (dias 8–14):** depois de uma linha vertical, com o rótulo
+   `TENDÊNCIA` e barras não boas de contorno mais fino. Os **alertas de swell** aparecem
+   ao lado, depois de um pipe: `TENDÊNCIA | ⚠ SWELL Qua 23`; com dois ou mais,
+   `SWELL Qua 23 · Sáb 26`. Só o dia: altura, direção e período já estão na coluna daquele
+   dia.
 
-**Tela 3: Tempo (`weather.bin`), 792x272**, só meteorologia local, em **3 colunas**
-separadas por linhas finas:
-1. **Agora:**
-   - nome do pico e `TEMPO · <data/hora>`;
-   - ícone grande ao lado da temperatura gigante (`27°C`), a condição (`CHUVA LEVE`,
-     do `desc`) e `Mín / Máx`;
-   - abaixo de um divisor, grade 2x2: **Umidade** (`90%`), **UV** (`0 BAIXO`),
-     **Vento** (`1kt NO`, com `(medido)` quando vem do METAR) e **Sol** (`▲05:11 ▼18:47`).
-2. **Próximas 24 horas (meteograma):** curva da temperatura hora a hora na metade de
-   cima, com pontilhado de 25% e valores a cada 3 h; na metade de baixo, barras da
-   chance de chuva por bloco (`next24.rain`) com o `%` em cima; horas embaixo.
-3. **Próximos 7 dias (mín / máx · chuva):** uma linha por dia com dia (`Ter 15`), ícone
-   pequeno, mínima, **barra de amplitude** (trilho contornado = mín–máx da semana,
-   preenchimento sólido = faixa do dia), máxima e chance de chuva.
+**Tela 3: Tempo (`weather.bin`), 792x272**, só meteorologia local, em **3 partes sem
+rótulos** separadas por linhas finas (agora | próximas 24 h | semana). O canto do relógio
+é o mesmo das outras telas, e o nome do pico fica sem subtítulo.
+- **Faixa do topo** (`x=250..568`): o pico de chuva das próximas 24 h (`75% chuva às 15h`)
+  e o **UV máximo de hoje** com a hora do pico (`UV 8 muito alto · pico 12h`).
+1. **Agora** (`x=0..252`): a condição (`Nublado`) acima da temperatura gigante (Barlow
+   96 px). Sob o `°C`, termômetro + sensação, só quando difere **2° ou mais**. Depois,
+   `≋ água 24°C` e `💧 86%` (umidade só com o ícone), e a pressão com a seta da tendência
+   (`↓ 1006 hPa caindo`). No pé, a **bússola da praia** (norte em cima, linha da costa
+   perpendicular ao `facing` do pico): maral = seta branca; terral = seta preta; lateral =
+   a metade do disco do lado de onde vem o vento em 25%. Ao lado, `4 kt NO` e o tipo, com
+   `· raj. N` só quando a rajada passa de **15 kt e de 10 kt acima da média** (regra do
+   METAR).
+2. **Próximas 24 h** (`x=262..518`), a partir do bloco de 3 h atual, rolando a cada
+   execução: pôr e nascer do sol em cima das bordas da noite (só linhas verticais, sem
+   preenchimento) e a lua da noite entre eles; curva da temperatura com rótulo só na
+   máxima e na mínima; curva do vento (escala própria, área em 25%) com o horário mais
+   forte rotulado e setas a cada 6 h no estilo T/L/M; uma **faixa de chuva** de 8 células
+   (branco < 20%, 25% de 20 a 49, 50% de 50 a 79, preto ≥ 80); horas a cada 6 h, e o nome
+   do dia novo no lugar de `00h`.
+3. **Semana** (`x=534..780`), 7 colunas a partir de amanhã: dia, data (com a fase da lua
+   só nos dias de lua nova, quarto crescente, cheia e quarto minguante, vista do
+   hemisfério sul), ícone do tempo, barra vertical mín–máx numa escala comum (máxima em
+   cima, mínima embaixo) e a chance de chuva no pé.
 
 Clima de Santos e Guarujá é praticamente o mesmo, mas a tela de tempo é gerada **por
 pico**. Assim a estrutura fica uniforme (`<pico>/forecast.bin`, `<pico>/forecast_14d.bin`,

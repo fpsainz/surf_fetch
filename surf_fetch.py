@@ -254,7 +254,9 @@ def run_spot(cfg: dict, args, html=None) -> int:
              "best_window_today": q["best_window_today"],
              "best_window_tomorrow": q["best_window_tomorrow"],
              "weather_now": q["weather_now"],
-             "swell_alert": q["swell_alert"],
+             "water_c": q["water_c"],
+             "facing": cfg.get("facing"),  # beach orientation: the weather screen's wind compass
+             "swell_alert": q["swell_alert"], "swell_alerts": q["swell_alerts"],
              "daily_forecast": q["daily_forecast"],
              "next24": q["next24"],
              "next48": q["next48"],

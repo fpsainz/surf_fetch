@@ -52,7 +52,8 @@ RAIN_MIN_PCT = 50               # a rain code below this probability reads as cl
 UV_LABELS = ((3, "BAIXO"), (6, "MOD"), (8, "ALTO"), (11, "M.ALTO"), (math.inf, "EXTR"))  # WHO bands
 ALERT_MIN_SURF_M, ALERT_MIN_SCORE = 1.0, 6.5
 ALERT_MIN_PERIOD_S = 8.0        # the size criterion needs organized swell, not frontal wind sea
-ALERT_NEAR_H = 6                # the next 6 h are already on screen (blocks)
+ALERT_MIN_DAYS = 7              # only swells peaking on days 8-14 (trend week) are alerted:
+                                # from day 7 on the swell is already on the week's screens
 ALERT_GAP_H = 6                 # relevant hours closer than this form one event
 ALERT_LEAD_CAP = ((7, "BAIXA"), (4, "MEDIA"))  # days ahead -> best confidence allowed
 
@@ -335,6 +336,7 @@ def evaluate_hour(hour: dict, prof: Profile, tide_series: list) -> dict:
         "energy_kj": e, "power_label": power_label(e), "cleanliness": clean,
         "tide_h": th, "tide_trend": tt, "score": score, "rating": rating(score),
         "confidence": confidence(hour, prof), "live": bool(hour.get("live")),
+        "water_c": hour.get("water_c"), "pressure_hpa": hour.get("pressure_hpa"),
     }
 
 
@@ -500,9 +502,41 @@ def _int(x):
     return None if x is None else int(round(x))
 
 
+P_STEADY_HPA = 1.0   # 3 h barometric tendency within +-1 hPa reads as steady
+
+
+def pressure_now(hours: list[dict] | None, now: datetime) -> dict:
+    """Sea-level pressure of the current hour (hPa, int) and its 3 h tendency, the
+    classic front warning: CAINDO / SUBINDO / ESTAVEL (P_STEADY_HPA). {} without data."""
+    by_ts = {h["ts"]: h.get("pressure_hpa") for h in hours or [] if h.get("pressure_hpa") is not None}
+    if not by_ts:
+        return {}
+    t = max((ts for ts in by_ts if ts <= now.timestamp()), default=min(by_ts))
+    p, before = by_ts[t], by_ts.get(t - 3 * 3600)
+    out = {"pressure_hpa": _int(p)}
+    if before is not None:
+        d = p - before
+        out["pressure_trend"] = "CAINDO" if d <= -P_STEADY_HPA else "SUBINDO" if d >= P_STEADY_HPA else "ESTAVEL"
+    return out
+
+
+def uv_peak(weather: dict | None, now: datetime, tz: str) -> dict:
+    """Today's highest hourly UV (int) and its local hour ("12h"): the sun to plan for,
+    not the UV of this very hour (always low early in the morning)."""
+    zone = ZoneInfo(tz)
+    today = now.astimezone(zone).date()
+    uv = [(v, ts) for ts, h in ((weather or {}).get("hourly") or {}).items()
+          if (v := h.get("uv")) is not None and datetime.fromtimestamp(ts, zone).date() == today]
+    if not uv:
+        return {}
+    v, ts = max(uv, key=lambda x: (round(x[0]), -x[1]))
+    return {"uv_max": _int(v), "uv_max_label": uv_label(v), "uv_peak": f"{datetime.fromtimestamp(ts, zone):%H}h"}
+
+
 def weather_now(weather: dict | None, now: datetime, lat: float | None, lon: float | None,
-                tz: str | None = None) -> dict | None:
-    """Current hour: temperature, today's min/max, humidity, UV and sky label."""
+                tz: str | None = None, hours: list[dict] | None = None) -> dict | None:
+    """Current hour: temperature (+ feels-like), today's min/max, humidity, UV (now and
+    today's peak), sky label, sunrise/sunset and the sea-level pressure with its tendency."""
     hourly = (weather or {}).get("hourly") or {}
     if not hourly:
         return None
@@ -517,6 +551,11 @@ def weather_now(weather: dict | None, now: datetime, lat: float | None, lon: flo
     out = {"temp_c": _int(w.get("temp")), "temp_min_c": _int(d.get("tmin")), "temp_max_c": _int(d.get("tmax")),
            "humidity_pct": _int(w.get("rh")), "uv_index": _int(w.get("uv")), "uv_label": uv_label(w.get("uv")),
            "condition": weather_label(w.get("code"), None, day), "desc": weather_desc(w.get("code"))}
+    if w.get("feels") is not None:
+        out["feels_c"] = _int(w["feels"])
+    if tz:
+        out.update(uv_peak(weather, now, tz))
+    out.update(pressure_now(hours, now))
     if tz and lat is not None and lon is not None:  # local sunrise/sunset for the weather screen
         zone = ZoneInfo(tz)
         st = sun.sun_times(now.astimezone(zone).date(), lat, lon)
@@ -527,6 +566,18 @@ def weather_now(weather: dict | None, now: datetime, lat: float | None, lon: flo
 
 def _round(x, nd=1):
     return None if x is None else round(x, nd)
+
+
+def _day_wind(light: list[dict]) -> dict:
+    """Daylight wind of one day: the strongest hourly mean (kt, int; the afternoon sea
+    breeze is what spoils a session) and the prevailing type as one letter T/L/M
+    (Terral/Lateral/Maral). Empty when the day has no wind."""
+    kts = [h["wind_kt"] for h in light if h.get("wind_kt") is not None]
+    if not kts:
+        return {}
+    types = [WIND_PT.get(h.get("wind_type"), "?")[0] for h in light if h.get("wind_type")]
+    wt = max("TLM", key=types.count) if types else None
+    return {"w": round(max(kts)), "wt": wt}
 
 
 def daily_forecast(hours: list[dict], weather: dict | None, tz: str, today: date,
@@ -554,6 +605,7 @@ def daily_forecast(hours: list[dict], weather: dict | None, tz: str, today: date
             "period": None if not top or top["period"] is None else int(round(top["period"])),
             "swell_card": model.cardinal(top["swell_dir"]) if top else None,
             "best_score": top["score"] if top else None,
+            **_day_wind(light),
         })
         if w.get("code") is not None and w["code"] >= 95:
             out[-1]["storm"] = True  # icon hint only; the label stays CHUVA/NUBL
@@ -573,55 +625,62 @@ def is_alert_hour(h: dict) -> bool:
     return big or h["score"] >= ALERT_MIN_SCORE
 
 
-def swell_alert(hours: list[dict], tz: str, now: datetime,
-                lat: float | None = None, lon: float | None = None) -> dict | None:
-    """Next relevant swell (surf_max >= 1.0 m with period >= 8 s, or score >= 6.5)
-    in the whole horizon.
+def swell_alerts(hours: list[dict], tz: str, now: datetime,
+                 lat: float | None = None, lon: float | None = None) -> list[dict]:
+    """Relevant swells (surf_max >= 1.0 m with period >= 8 s, or score >= 6.5) peaking
+    in the trend week: days 8-14 (today = day 1), every one of them, in time order.
 
-    Relevant hours closer than ALERT_GAP_H form one event. The next event that
-    reaches beyond the next ALERT_NEAR_H hours (already on screen) is reported
-    at its peak (score, then energy; daylight hours preferred); `active` marks an
-    event already happening now. Confidence is capped by lead time."""
+    Relevant hours closer than ALERT_GAP_H form one event, described at its peak
+    (score, then energy; daylight hours preferred). An event peaking before day 8 is
+    never alerted (the user decided: the alert warns ahead, and a swell keeps its alert
+    only until the end of day 8). Confidence is capped by lead time."""
     zone = ZoneInfo(tz)
-    now_ts = now.timestamp()
-    floor = now_ts // 3600 * 3600
+    floor = now.timestamp() // 3600 * 3600
     rel = [h for h in sorted(hours, key=lambda h: h["ts"]) if h["ts"] >= floor and is_alert_hour(h)]
-    if not rel:
-        return None
     events: list[list[dict]] = []
     for h in rel:
         if events and h["ts"] - events[-1][-1]["ts"] <= ALERT_GAP_H * 3600:
             events[-1].append(h)
         else:
             events.append([h])
-    near = now_ts + ALERT_NEAR_H * 3600
-    later = [e for e in events if e[-1]["ts"] >= near]
-    src = later[0] if later else events[0]  # an event ending on screen is only shown if nothing follows
-    ev = [h for h in src if h["ts"] >= near] or src
-    active = src is events[0] and events[0][0]["ts"] <= floor  # relevant already this hour
-    light = [h for h in ev if is_daylight_hour(h["ts"], zone, lat, lon)] or ev
-    peak = max(light, key=lambda h: (h["score"], h["energy_kj"], -h["ts"]))
-    lt = datetime.fromtimestamp(peak["ts"], zone)
-    days_away = (lt.date() - now.astimezone(zone).date()).days
-    label = f"{DOW_PT[lt.weekday()]} {lt:%d/%m}"
-    lo, hi = _round(peak["surf_min"]), _round(peak["surf_max"])
-    per = None if peak["period"] is None else int(round(peak["period"]))
-    card = model.cardinal(peak["swell_dir"])
-    size = f"{lo:.1f}-{hi:.1f}m" if lo is not None and hi is not None and hi - lo >= 0.05 else f"{hi:.1f}m"
-    parts = [size] + ([f"{per}s"] if per else []) + ([card] if card else [])
-    return {
-        "date_label": label, "days_away": days_away, "ts": int(peak["ts"]),
-        "active": active,
-        "h_min": lo, "h_max": hi, "period": per, "direction_cardinal": card,
-        "score": peak["score"], "rating": peak["rating"],
-        "confidence": _lead_cap(peak.get("confidence"), days_away),
-        "summary": f"{label} • {' '.join(parts)} ({peak['rating']})",
-    }
+    today = now.astimezone(zone).date()
+    out = []
+    for ev in events:
+        light = [h for h in ev if is_daylight_hour(h["ts"], zone, lat, lon)] or ev
+        peak = max(light, key=lambda h: (h["score"], h["energy_kj"], -h["ts"]))
+        lt = datetime.fromtimestamp(peak["ts"], zone)
+        days_away = (lt.date() - today).days
+        if not ALERT_MIN_DAYS <= days_away < DAILY_DAYS:
+            continue
+        label = f"{DOW_PT[lt.weekday()]} {lt:%d/%m}"
+        lo, hi = _round(peak["surf_min"]), _round(peak["surf_max"])
+        per = None if peak["period"] is None else int(round(peak["period"]))
+        card = model.cardinal(peak["swell_dir"])
+        size = f"{lo:.1f}-{hi:.1f}m" if lo is not None and hi is not None and hi - lo >= 0.05 else f"{hi:.1f}m"
+        parts = [size] + ([f"{per}s"] if per else []) + ([card] if card else [])
+        out.append({
+            "date_label": label, "days_away": days_away, "ts": int(peak["ts"]),
+            "active": False,  # kept for older readers: an alerted swell is always days ahead
+            "h_min": lo, "h_max": hi, "period": per, "direction_cardinal": card,
+            "score": peak["score"], "rating": peak["rating"],
+            "confidence": _lead_cap(peak.get("confidence"), days_away),
+            "summary": f"{label} • {' '.join(parts)} ({peak['rating']})",
+        })
+    return out
 
 
-def next_24h(blocks: list[dict], weather: dict | None, tz: str, now: datetime) -> dict:
+def swell_alert(hours: list[dict], tz: str, now: datetime,
+                lat: float | None = None, lon: float | None = None) -> dict | None:
+    """The first of swell_alerts (or None)."""
+    alerts = swell_alerts(hours, tz, now, lat, lon)
+    return alerts[0] if alerts else None
+
+
+def next_24h(blocks: list[dict], weather: dict | None, tz: str, now: datetime,
+             hours: list[dict] | None = None) -> dict:
     """Compact series for the 24 h charts: 8 blocks of 3 h from the current block
-    (max break height, score, max rain chance) + hourly temperature from the same start."""
+    (max break height, score, max rain chance, wind direction) + hourly temperature and
+    wind speed (kt) from the same start. The window moves with every hourly run."""
     t0 = int(model.block_start(now.astimezone(ZoneInfo(tz))).timestamp())
     bs = [b for b in sorted(blocks, key=lambda b: b["ts"]) if b["ts"] >= t0][:8]
     hourly = (weather or {}).get("hourly") or {}
@@ -629,9 +688,14 @@ def next_24h(blocks: list[dict], weather: dict | None, tz: str, now: datetime) -
         v = [(hourly.get(t0 + (3 * i + k) * 3600) or {}).get("pp") for k in range(3)]
         v = [x for x in v if x is not None]
         return _int(max(v)) if v else None
-    return {"t0": t0, "h": [_round(b["h_max"]) for b in bs], "score": [b["score"] for b in bs],
-            "temp": [_int((hourly.get(t0 + k * 3600) or {}).get("temp")) for k in range(24)] if hourly else [],
-            "rain": [rain(i) for i in range(8)] if hourly else []}
+    wind = {h["ts"]: h.get("wind_kt") for h in hours or []}
+    out = {"t0": t0, "h": [_round(b["h_max"]) for b in bs], "score": [b["score"] for b in bs],
+           "temp": [_int((hourly.get(t0 + k * 3600) or {}).get("temp")) for k in range(24)] if hourly else [],
+           "rain": [rain(i) for i in range(8)] if hourly else []}
+    if wind:
+        out["wind"] = [_int(wind.get(t0 + k * 3600)) for k in range(24)]
+        out["wd"] = [_int(b.get("wind_dir")) for b in bs]
+    return out
 
 
 def next_48h(blocks: list[dict], tz: str, now: datetime) -> dict:
@@ -672,8 +736,9 @@ def focus_day(now: datetime, tz: str, lat: float | None, lon: float | None) -> t
 
 def day_view(hours: list[dict], series: list, tz: str, now: datetime,
              lat: float | None = None, lon: float | None = None) -> dict:
-    """Screen 1 data for the focus day, 06h-21h: hourly break height (top of range) and
-    tide (cm), the score at each 3 h mark, and the 3 surf periods (best hour of each)."""
+    """Screen 1 data for the focus day, 06h-21h: hourly break height (top of range), wind
+    (kt, direction it comes from, Terral/Lateral/Maral) and tide (cm), the score at each
+    3 h mark, and the 3 surf periods (best hour of each)."""
     zone = ZoneInfo(tz)
     d, label = focus_day(now, tz, lat, lon)
     at = lambda hr: int(datetime(d.year, d.month, d.day, hr, tzinfo=zone).timestamp())  # noqa: E731
@@ -696,9 +761,21 @@ def day_view(hours: list[dict], series: list, tz: str, now: datetime,
         periods.append(p)
     return {"label": label, "t0": at(h0),
             "h": [_round(h["surf_max"]) if h else None for h in hs],
+            "lo": [_round(h["surf_min"]) if h else None for h in hs],
             "s": [hs[i]["score"] if hs[i] else None for i in range(0, len(hs), 3)],
+            "w": [_int(h["wind_kt"]) if h else None for h in hs],
+            "wd": [_int(h["wind_dir"]) if h else None for h in hs],
+            "wt": [WIND_PT.get(h["wind_type"], "?")[0] if h and h["wind_type"] else None for h in hs],  # T/L/M
             "tide": [_int(None if (v := tide_at(at(hr), series)) is None else v * 100) for hr in range(h0, h1 + 1)],
             "periods": periods}
+
+
+def water_now(hours: list[dict], now: datetime, max_gap_s: int = 3 * 3600) -> int | None:
+    """Sea surface temperature (deg C, rounded) of the hour closest to now."""
+    cands = [h for h in hours if h.get("water_c") is not None and abs(h["ts"] - now.timestamp()) <= max_gap_s]
+    if not cands:
+        return None
+    return round(min(cands, key=lambda h: abs(h["ts"] - now.timestamp()))["water_c"])
 
 
 def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | None = None) -> dict:
@@ -719,11 +796,13 @@ def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | 
         "best_window_tomorrow": best_window(hours, today + timedelta(days=1), tz, None, prof.lat, prof.lon),
         "tide_trend": TREND_PT.get(trend_now) if trend_now else None,
         "live_wind_used": live_used,
-        "weather_now": weather_now(res.get("weather"), now, prof.lat, prof.lon, tz),
-        "next24": next_24h(blocks, res.get("weather"), tz, now),
+        "weather_now": weather_now(res.get("weather"), now, prof.lat, prof.lon, tz, hours),
+        "water_c": water_now(hours, now),
+        "next24": next_24h(blocks, res.get("weather"), tz, now, hours),
         "next48": next_48h(blocks, tz, now),
         "tide_24h": tide_24h(series, now, tz),
         "day": day_view(hours, series, tz, now, prof.lat, prof.lon),
         "daily_forecast": daily_forecast(hours, res.get("weather"), tz, today, prof.lat, prof.lon),
-        "swell_alert": swell_alert(hours, tz, now, prof.lat, prof.lon),
+        "swell_alerts": (alerts := swell_alerts(hours, tz, now, prof.lat, prof.lon)),
+        "swell_alert": alerts[0] if alerts else None,  # the first one, for single-alert readers
     }
