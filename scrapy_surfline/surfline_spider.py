@@ -13,7 +13,11 @@ class SurflineSpider(scrapy.Spider):
         "TWISTED_REACTOR": "twisted.internet.asyncioreactor.AsyncioSelectorReactor",
         "USER_AGENT": None,
         "ROBOTSTXT_OBEY": False,
-        "DOWNLOAD_DELAY": 2,
+        "CONCURRENT_REQUESTS": 1,
+        "DOWNLOAD_DELAY": 10,
+        "RANDOMIZE_DOWNLOAD_DELAY": True,
+        "RETRY_TIMES": 2,
+        "RETRY_HTTP_CODES": [403, 429, 500, 502, 503, 504],
     }
 
     SPOTS = {
