@@ -1,0 +1,421 @@
+"""Surf quality engine: effective break height, energy, cleanliness, score, best windows.
+
+Input is the provider-normalized hourly series:
+
+    hour = {ts, swells: [{h, p, d}, ...], wind_wave: {h, p, d} | None,
+            wind_kt, wind_dir, gust_kt,
+            surf_min?, surf_max?,   # if the provider already knows the break height (Surfline)
+            wind_type?}             # if the provider already classifies wind (Surfline)
+    tide_series = [(ts, h), ...]    # chart-datum-ish heights, any spacing
+
+Every constant below is a heuristic tuned for SP-coast beach breaks; they are
+grouped at the top so calibration doesn't require touching the logic.
+"""
+from __future__ import annotations
+
+import math
+from bisect import bisect_left
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from . import model
+
+# ----------------------------------------------------------------- constants
+SURF_RANGE = (0.8, 1.2)        # surf_min/max = H_eff * these (set-wave spread)
+WIND_WAVE_WEIGHT = 0.3         # local wind sea contributes little organized surf
+SHOAL_REF_PERIOD, SHOAL_PER_S = 10.0, 0.03
+ENERGY_COEF = 0.49             # rho*g^2/(64*pi) in kW/m: deep-water power per metre of crest
+POWER_LABELS = ((2.0, "FRACA"), (8.0, "MÉDIA"), (20.0, "FORTE"), (math.inf, "PESADA"))
+RATINGS = ((2.0, "FLAT"), (4.0, "RUIM"), (6.0, "REGULAR"), (8.0, "BOM"), (math.inf, "CLÁSSICO"))
+SUB_MIN_CAP = 2.5
+SLACK_M_PER_H = 0.04
+TREND_PT = {"RISING": "ENCHENDO", "FALLING": "VAZANDO", "SLACK": "PARADA"}
+WIND_PT = {"Offshore": "Terral", "Onshore": "Maral", "Cross-shore": "Lateral"}
+DAY_START_H, DAY_END_H = 6, 18  # daylight window search: hours 06..17 (ends by 18h)
+WINDOW_MAX_H, WINDOW_TOL = 4, 1.0
+# model agreement (EU vs US members): thresholds and labels
+CONF_DH_M, CONF_DT_S, CONF_DW_KT = 0.35, 3.0, 6.0
+CONF_FLIP_MIN_KT = 5.0  # below this a Terral<->Maral disagreement is direction noise
+CONF_LABELS = ("BAIXA", "MEDIA", "ALTA")  # index = rank
+
+
+# ------------------------------------------------------------------- profile
+@dataclass
+class Profile:
+    facing: float | None = None
+    min_surfable_m: float = 0.3
+    sectors: list[tuple[float, float, float]] = field(default_factory=list)
+    default_factor: float = 1.0
+    ideal_tide: dict | None = None
+
+    def attenuation(self, deg: float | None) -> float:
+        """Directional factor. Sectors are inclusive integer-degree ranges
+        [min, max]; min > max wraps through north (e.g. [340, 20])."""
+        if deg is None:
+            return self.default_factor
+        d = int(round(deg)) % 360
+        for lo, hi, f in self.sectors:
+            if (lo <= d <= hi) if lo <= hi else (d >= lo or d <= hi):
+                return f
+        return self.default_factor
+
+
+def profile_from_cfg(cfg: dict) -> Profile:
+    sectors = [tuple(map(float, s)) for s in cfg.get("directional_attenuation") or []]
+    if "attenuation_default" in cfg:
+        default = float(cfg["attenuation_default"])
+    else:  # legacy single multiplier (or no attenuation at all)
+        default = float(cfg.get("swell_attenuation", 1.0))
+    return Profile(facing=cfg.get("facing"),
+                   min_surfable_m=float(cfg.get("min_surfable_m", 0.3)),
+                   sectors=sectors, default_factor=default,
+                   ideal_tide=cfg.get("ideal_tide"))
+
+
+# ----------------------------------------------------------- physics pieces
+def clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
+    return max(lo, min(hi, x))
+
+
+def shoaling(period: float | None) -> float:
+    if not period:
+        return 1.0
+    return 1.0 + max(0.0, (period - SHOAL_REF_PERIOD) * SHOAL_PER_S)
+
+
+def effective_swell(sw: dict | None, prof: Profile) -> float:
+    if not sw or not sw.get("h"):
+        return 0.0
+    return sw["h"] * prof.attenuation(sw.get("d")) * shoaling(sw.get("p"))
+
+
+def rank_swells(swells: list[dict], prof: Profile) -> list[tuple[dict, float]]:
+    """Swells with their effective height, ordered by effective energy (H^2*T).
+
+    The model's primary/secondary labels follow offshore height and flip
+    between trains hour to hour; what matters is what reaches the spot.
+    """
+    ranked = [(s, effective_swell(s, prof)) for s in swells or [] if s and s.get("h")]
+    return sorted(ranked, key=lambda x: x[1] ** 2 * (x[0].get("p") or 1), reverse=True)
+
+
+def combine(h1e: float, h2e: float, wind_wave_h: float | None) -> float:
+    return math.sqrt(h1e ** 2 + h2e ** 2) + WIND_WAVE_WEIGHT * (wind_wave_h or 0.0)
+
+
+def energy_kj(h: float, period: float | None) -> float:
+    """Wave energy flux, kJ per second per metre of crest (= kW/m)."""
+    return ENERGY_COEF * h ** 2 * (period or 0.0)
+
+
+def label(value: float, table) -> str:
+    for limit, name in table:
+        if value < limit:
+            return name
+    return table[-1][1]
+
+
+def power_label(e: float) -> str:
+    return label(e, POWER_LABELS)
+
+
+def rating(score: float) -> str:
+    return label(round(score, 1), RATINGS)
+
+
+# --------------------------------------------------------------- cleanliness
+def cleanliness(*, dom_raw_h: float, wind_wave_h: float | None, h1e: float, h2e: float,
+                d1: float | None, d2: float | None, wind_kt: float | None,
+                gust_kt: float | None, wind_type: str | None) -> int:
+    c = 90.0
+    # chop: local wind sea relative to the dominant swell
+    r = (wind_wave_h or 0.0) / max(dom_raw_h, 0.05)
+    c -= 40 * clamp((r - 0.3) / 0.7)
+    # crossed sea: two significant trains from >45 deg apart
+    if (h1e > 0 and h2e >= 0.5 * h1e and h2e >= 0.15
+            and d1 is not None and d2 is not None and model.angle_diff(d1, d2) > 45):
+        c -= 25 * min(1.0, h2e / h1e)
+    kt = wind_kt or 0.0
+    if wind_type == "Offshore":
+        c += 10 if kt <= 16 else -min(30, (kt - 16) * 3)
+    elif wind_type == "Onshore":
+        c -= min(60, 30 + (kt - 8) * 3) if kt > 8 else kt * 2
+    elif wind_type == "Cross-shore":
+        c -= min(40, max(0.0, kt - 5) * 2.5)
+    else:  # unknown orientation: penalize only strength
+        c -= min(30, max(0.0, kt - 6) * 2)
+    if (gust_kt or 0) > 22:
+        c -= 25
+    return int(round(clamp(c, 0, 100)))
+
+
+# --------------------------------------------------------------------- tides
+def tide_at(ts: float, series: list[tuple[int, float]]) -> float | None:
+    if not series or ts < series[0][0] or ts > series[-1][0]:
+        return None
+    i = bisect_left([t for t, _ in series], ts)
+    if series[i][0] == ts:
+        return series[i][1]
+    (t0, h0), (t1, h1) = series[i - 1], series[i]
+    return h0 + (h1 - h0) * (ts - t0) / (t1 - t0)
+
+
+def tide_trend(ts: float, series: list[tuple[int, float]]) -> str | None:
+    a, b = tide_at(ts - 1800, series), tide_at(ts + 1800, series)
+    if a is None or b is None:  # series edge: one-sided half-hour difference
+        a = a if a is not None else tide_at(ts, series)
+        b = b if b is not None else tide_at(ts, series)
+        if a is None or b is None:
+            return None
+        slope = 2 * (b - a)
+    else:
+        slope = b - a  # metres per hour
+    if abs(slope) < SLACK_M_PER_H:
+        return "SLACK"
+    return "RISING" if slope > 0 else "FALLING"
+
+
+def tide_suitability(h: float | None, trend: str | None, ideal: dict | None) -> float:
+    if h is None or not ideal:
+        return 0.7  # unknown: neutral
+    lo, hi = ideal.get("min_m", -math.inf), ideal.get("max_m", math.inf)
+    dist = lo - h if h < lo else (h - hi if h > hi else 0.0)
+    s = clamp(1 - dist / 0.5)
+    pref = str(ideal.get("preferred_trend", "ANY")).upper()
+    if pref != "ANY" and trend:
+        s *= 1.0 if trend == pref else (0.9 if trend == "SLACK" else 0.8)
+    return s
+
+
+# --------------------------------------------------------------------- score
+def size_score(h: float, min_s: float) -> float:
+    if h < min_s:
+        return 0.3 * h / min_s if min_s else 0.0
+    s = 0.3 + 0.7 * clamp((h - min_s) / 1.0)
+    if h > 2.5:  # beach breaks close out when it gets too big
+        s *= max(0.6, 1 - (h - 2.5) * 0.2)
+    return s
+
+
+def period_score(t: float | None) -> float:
+    return 0.3 if t is None else clamp((t - 5) / 9, 0.05, 1.0)
+
+
+def final_score(*, h: float, period: float | None, energy: float, clean: int,
+                tide_s: float, min_s: float) -> float:
+    s = size_score(h, min_s)
+    p = 0.7 * period_score(period) + 0.3 * clamp(energy / 8)
+    base = 0.40 * s + 0.35 * p + 0.25 * tide_s
+    score = 10 * base * (0.35 + 0.65 * clean / 100)
+    if h < min_s:
+        score = min(score, SUB_MIN_CAP)
+    return round(clamp(score, 0, 10), 1)
+
+
+# --------------------------------------------------------------- confidence
+def _member_state(mem: dict, prof: Profile) -> tuple[float, float | None]:
+    """(raw combined height before attenuation, dominant period at the spot)."""
+    raw = [s for s in mem.get("swells") or [] if s and s.get("h")]
+    hs = sorted((s["h"] for s in raw), reverse=True) + [0.0, 0.0]
+    h = combine(hs[0], hs[1], (mem.get("wind_wave") or {}).get("h"))
+    ranked = rank_swells(raw, prof)
+    return h, (ranked[0][0].get("p") if ranked else None)
+
+
+def confidence(hour: dict, prof: Profile) -> str | None:
+    """ALTA/MEDIA/BAIXA from EU vs US divergence; None with fewer than 2 members.
+
+    Flags: height diff > 0.35 m, dominant period diff > 3 s, wind diff > 6 kt
+    (1 each); the models disagreeing Offshore <-> Onshore counts 2 when both
+    blow at least CONF_FLIP_MIN_KT (calm-wind direction is noise).
+    """
+    mem = hour.get("members") or {}
+    wm = hour.get("wind_members") or {}
+    flags = 0
+    compared = False
+    if "eu" in mem and "us" in mem:
+        compared = True
+        (h1, t1), (h2, t2) = _member_state(mem["eu"], prof), _member_state(mem["us"], prof)
+        flags += abs(h1 - h2) > CONF_DH_M
+        flags += t1 is not None and t2 is not None and abs(t1 - t2) > CONF_DT_S
+    if "eu" in wm and "us" in wm:
+        compared = True
+        a, b = wm["eu"], wm["us"]
+        flags += abs((a["kt"] or 0) - (b["kt"] or 0)) > CONF_DW_KT
+        types = {model.wind_type(a["dir"], prof.facing), model.wind_type(b["dir"], prof.facing)}
+        strong = min(a["kt"] or 0, b["kt"] or 0) >= CONF_FLIP_MIN_KT
+        if types == {"Offshore", "Onshore"} and strong:
+            flags += 2
+    if not compared:
+        return None
+    return CONF_LABELS[max(0, 2 - flags)]
+
+
+def apply_live_wind(hours: list[dict], live: dict, tz: str, now: datetime) -> int:
+    """Overwrite wind of the current 3 h block with the observation. Returns hours changed."""
+    zone = ZoneInfo(tz)
+    start = model.block_start(now.astimezone(zone)).timestamp()
+    n = 0
+    for h in hours:
+        if start <= h["ts"] < start + 3 * 3600:
+            h.update(wind_kt=live["kt"], wind_dir=live["dir"], live=True,
+                     gust_kt=live["gust"] if live.get("gust") is not None else live["kt"])
+            h.pop("wind_type", None)  # reclassify against the spot
+            n += 1
+    return n
+
+
+def evaluate_hour(hour: dict, prof: Profile, tide_series: list) -> dict:
+    ranked = rank_swells(hour.get("swells") or [], prof)
+    (sw1, h1e) = ranked[0] if ranked else ({}, 0.0)
+    (sw2, h2e) = ranked[1] if len(ranked) > 1 else ({}, 0.0)
+    ww = (hour.get("wind_wave") or {}).get("h")
+
+    if hour.get("surf_min") is not None and hour.get("surf_max") is not None:
+        smin, smax = hour["surf_min"], hour["surf_max"]  # provider knows better
+        h = (smin + smax) / 2
+    else:
+        h = combine(h1e, h2e, ww)
+        smin, smax = h * SURF_RANGE[0], h * SURF_RANGE[1]
+
+    wt = hour.get("wind_type") or model.wind_type(hour.get("wind_dir"), prof.facing)
+    period = sw1.get("p")
+    e = energy_kj(h, period)
+    clean = cleanliness(dom_raw_h=sw1.get("h") or 0.0, wind_wave_h=ww, h1e=h1e, h2e=h2e,
+                        d1=sw1.get("d"), d2=sw2.get("d"), wind_kt=hour.get("wind_kt"),
+                        gust_kt=hour.get("gust_kt"), wind_type=wt)
+    th = tide_at(hour["ts"], tide_series)
+    tt = tide_trend(hour["ts"], tide_series)
+    score = final_score(h=h, period=period, energy=e, clean=clean,
+                        tide_s=tide_suitability(th, tt, prof.ideal_tide), min_s=prof.min_surfable_m)
+    return {
+        "ts": hour["ts"], "h_eff": h, "surf_min": smin, "surf_max": smax,
+        "period": period, "swell_dir": sw1.get("d"),
+        "wind_kt": hour.get("wind_kt"), "gust_kt": hour.get("gust_kt"),
+        "wind_dir": hour.get("wind_dir"), "wind_type": wt,
+        "energy_kj": e, "power_label": power_label(e), "cleanliness": clean,
+        "tide_h": th, "tide_trend": tt, "score": score, "rating": rating(score),
+        "confidence": confidence(hour, prof), "live": bool(hour.get("live")),
+    }
+
+
+# ------------------------------------------------------------ aggregation
+def _mean(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+
+
+def blocks_from_hours(hours: list[dict], tz: str, facing: float | None) -> list[dict]:
+    zone = ZoneInfo(tz)
+    groups: dict[int, list[dict]] = {}
+    for h in hours:
+        start = int(model.block_start(datetime.fromtimestamp(h["ts"], zone)).timestamp())
+        groups.setdefault(start, []).append(h)
+    out = []
+    for start, hs in sorted(groups.items()):
+        wd = model.circular_mean([h["wind_dir"] for h in hs])
+        types = {h["wind_type"] for h in hs}
+        score = round(_mean([h["score"] for h in hs]), 1)
+        e = _mean([h["energy_kj"] for h in hs])
+        mid = hs[len(hs) // 2]
+        out.append({
+            "ts": start,
+            "h_min": min(h["surf_min"] for h in hs),
+            "h_max": max(h["surf_max"] for h in hs),
+            "period": _mean([h["period"] for h in hs]),
+            "swell_dir": model.circular_mean([h["swell_dir"] for h in hs]),
+            "wind_kt": _mean([h["wind_kt"] for h in hs]),
+            "gust_kt": max((h["gust_kt"] for h in hs if h["gust_kt"] is not None), default=None),
+            "wind_dir": wd,
+            "wind_type": types.pop() if len(types) == 1 else model.wind_type(wd, facing) or mid["wind_type"],
+            "energy_kj": e,
+            "power_label": power_label(e or 0.0),
+            "cleanliness": int(round(_mean([h["cleanliness"] for h in hs]))),
+            "tide_trend": mid["tide_trend"],
+            "score": score,
+            "rating": rating(score),
+            "confidence": _worst([h["confidence"] for h in hs]),
+            "live": any(h["live"] for h in hs),
+        })
+    return out
+
+
+def _worst(levels: list[str | None]) -> str | None:
+    ranks = [CONF_LABELS.index(x) for x in levels if x]
+    return CONF_LABELS[min(ranks)] if ranks else None
+
+
+def overall_confidence(levels: list[str | None]) -> str | None:
+    """Mean rank of the given blocks, rounded (an exact .5 rounds down: pessimistic)."""
+    ranks = [CONF_LABELS.index(x) for x in levels if x]
+    if not ranks:
+        return None
+    return CONF_LABELS[math.ceil(sum(ranks) / len(ranks) - 0.5)]
+
+
+def diagnosis(h: dict) -> str:
+    parts = []
+    if h.get("swell_dir") is not None:
+        p = f" {round(h['period'])}s" if h.get("period") else ""
+        parts.append(f"Swell {model.cardinal(h['swell_dir'])}{p}")
+    if h.get("wind_kt") is not None:
+        parts.append(f"{WIND_PT.get(h.get('wind_type'), 'Vento')} {round(h['wind_kt'])}kt")
+    if h.get("tide_trend"):
+        parts.append(f"Maré {TREND_PT[h['tide_trend']].lower()}")
+    return " • ".join(parts)
+
+
+def best_window(hours: list[dict], day: date, tz: str, now_ts: float | None = None) -> dict | None:
+    """Best contiguous daylight window on `day`: grow around the peak hour while
+    neighbours stay within WINDOW_TOL of it, up to WINDOW_MAX_H hours."""
+    zone = ZoneInfo(tz)
+    floor = (now_ts // 3600) * 3600 if now_ts is not None else -math.inf
+    cand = [h for h in sorted(hours, key=lambda h: h["ts"])
+            if h["ts"] >= floor
+            and (lt := datetime.fromtimestamp(h["ts"], zone)).date() == day
+            and DAY_START_H <= lt.hour < DAY_END_H]
+    if not cand:
+        return None
+    peak = max(range(len(cand)), key=lambda i: (cand[i]["score"], -i))
+    lo = hi = peak
+    ref = cand[peak]["score"] - WINDOW_TOL
+
+    def ok(i, j):  # j adjacent to i in time and good enough
+        return 0 <= j < len(cand) and abs(cand[j]["ts"] - cand[i]["ts"]) == 3600 and cand[j]["score"] >= ref
+
+    while hi - lo + 1 < WINDOW_MAX_H:
+        left = cand[lo - 1]["score"] if ok(lo, lo - 1) else None
+        right = cand[hi + 1]["score"] if ok(hi, hi + 1) else None
+        if left is None and right is None:
+            break
+        if right is not None and (left is None or right >= left):
+            hi += 1
+        else:
+            lo -= 1
+    win = cand[lo:hi + 1]
+    start = datetime.fromtimestamp(win[0]["ts"], zone)
+    end = datetime.fromtimestamp(win[-1]["ts"], zone) + timedelta(hours=1)
+    score = round(_mean([h["score"] for h in win]), 1)
+    return {"window": f"{start:%H}h-{end:%H}h", "start": win[0]["ts"], "end": int(end.timestamp()),
+            "score": score, "rating": rating(score), "why": diagnosis(cand[peak])}
+
+
+def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | None = None) -> dict:
+    """Full pipeline over a provider result -> blocks, best windows, current tide trend.
+
+    live_wind (fresh METAR) replaces the wind of the current block only."""
+    series = sorted(res.get("tide_series") or [])
+    raw = [dict(h) for h in sorted(res["hours"], key=lambda h: h["ts"])]
+    live_used = bool(live_wind) and apply_live_wind(raw, live_wind, tz, now) > 0
+    hours = [evaluate_hour(h, prof, series) for h in raw]
+    today = now.astimezone(ZoneInfo(tz)).date()
+    trend_now = tide_trend(now.timestamp(), series)
+    return {
+        "hours": hours,
+        "blocks": blocks_from_hours(hours, tz, prof.facing),
+        "best_window_today": best_window(hours, today, tz, now.timestamp()),
+        "best_window_tomorrow": best_window(hours, today + timedelta(days=1), tz),
+        "tide_trend": TREND_PT.get(trend_now) if trend_now else None,
+        "live_wind_used": live_used,
+    }

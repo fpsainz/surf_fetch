@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Build output/index.html: a light preview page with every spot's frame and links.
+
+Reads spots.json for the spot list and output/<spot>/forecast.json for metadata.
+Spots without output yet are listed as "sem dados". No external assets.
+"""
+from __future__ import annotations
+
+import html
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FILES = ("forecast.json", "forecast.bin", "forecast.png", "forecast.bmp")
+
+CSS = """
+body{font-family:system-ui,sans-serif;margin:16px;background:#f4f4f2;color:#111}
+h1{font-size:20px;margin:0 0 12px}
+.grid{display:flex;flex-wrap:wrap;gap:16px}
+.card{background:#fff;border:1px solid #ccc;padding:12px;max-width:820px}
+.card h2{font-size:16px;margin:0 0 6px}
+.meta{font-size:13px;color:#444;margin:4px 0 8px}
+.card img{display:block;max-width:100%;height:auto;image-rendering:pixelated;border:1px solid #000}
+.links{font-size:13px;margin-top:8px}.links a{margin-right:10px}
+footer{font-size:12px;color:#666;margin-top:16px}
+"""
+
+
+def card(key: str, spot: dict, outdir: Path) -> str:
+    d = outdir / key
+    name = html.escape(spot.get("name", key))
+    fc_path = d / "forecast.json"
+    if not fc_path.exists():
+        return f'<div class="card"><h2>{name}</h2><p class="meta">sem dados ainda</p></div>'
+    fc = json.loads(fc_path.read_text())
+    best = fc.get("best_window_today") or fc.get("best_window_tomorrow")
+    meta = [f"atualizado {html.escape(str(fc.get('updated', '?'))[:16].replace('T', ' '))}",
+            f"fonte {html.escape(str(fc.get('source')))}",
+            f"confiança {html.escape(str(fc.get('confidence') or '-'))}",
+            f"vento {html.escape(str(fc.get('wind_source') or '-'))}",
+            f"maré {html.escape(str(fc.get('tide_source') or '-'))}"]
+    if best:
+        meta.append(f"melhor {html.escape(best['window'])} {html.escape(best['rating'])} {best['score']}")
+    links = " ".join(f'<a href="{key}/{f}">{f.split(".")[1].upper()}</a>'
+                     for f in FILES if (d / f).exists())
+    img = f'<img src="{key}/forecast.png" alt="previsão {name}">' if (d / "forecast.png").exists() else ""
+    return (f'<div class="card"><h2>{name}</h2><p class="meta">{" · ".join(meta)}</p>'
+            f'{img}<p class="links">{links}</p></div>')
+
+
+def main(outdir: Path = ROOT / "output", spots_file: Path = ROOT / "spots.json") -> Path:
+    spots = {k: v for k, v in json.loads(spots_file.read_text()).items() if not k.startswith("_")}
+    body = "\n".join(card(k, v, outdir) for k, v in spots.items())
+    page = f"""<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>surf_fetch</title><style>{CSS}</style></head>
+<body><h1>surf_fetch: previsões</h1>
+<div class="grid">
+{body}
+</div>
+<footer>Frames 1-bit gerados para o display e-ink. JSON = dados para o ESP32;
+BIN = framebuffer 1bpp (bit 1 = preto).</footer>
+</body></html>
+"""
+    outdir.mkdir(parents=True, exist_ok=True)
+    path = outdir / "index.html"
+    path.write_text(page, encoding="utf-8")
+    return path
+
+
+if __name__ == "__main__":
+    print(f"wrote {main()}", file=sys.stderr)

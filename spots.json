@@ -1,0 +1,75 @@
+{
+  "_doc": "surfline_spot_id: 24-char Surfline spotId (null = resolve via /search/site). facing: direction (deg) the beach looks at, towards the sea. min_surfable_m: below this effective break height the score is capped at 2.5. directional_attenuation: [[min_deg, max_deg, factor], ...] inclusive integer sectors of swell direction (coming from), first match wins, min>max wraps through north; attenuation_default applies to every other angle. Legacy swell_attenuation (single factor) still works when no sectors are given. ideal_tide: {min_m, max_m, preferred_trend: RISING|FALLING|ANY}. tide_datum_offset (m) converts Open-Meteo MSL to chart datum. Attenuation and datum offset are applied only to Open-Meteo data; Surfline break height passes through. tide_model: 'santos_harmonic' = harmonic prediction for Porto de Santos (Torre Grande constants, Z0 0.77 m, + inverse barometer anomaly); omit to use the provider curve (Open-Meteo + tide_datum_offset). tide_z0_m overrides Z0. metar: ICAO of a station whose fresh METAR (<= metar_max_age_min, default 90) replaces the wind of the current block.",
+  "quebra-mar": {
+    "name": "Quebra-Mar",
+    "surfline_spot_id": "5842041f4e65fad6a7708efa",
+    "lat": -23.972,
+    "lon": -46.351,
+    "tz": "America/Sao_Paulo",
+    "facing": 190,
+    "tide_datum_offset": 0.8,
+    "min_surfable_m": 0.4,
+    "directional_attenuation": [
+      [
+        170,
+        225,
+        0.85
+      ],
+      [
+        130,
+        169,
+        0.6
+      ],
+      [
+        70,
+        129,
+        0.35
+      ]
+    ],
+    "attenuation_default": 0.25,
+    "ideal_tide": {
+      "min_m": 0.2,
+      "max_m": 1.0,
+      "preferred_trend": "RISING"
+    },
+    "tide_model": "santos_harmonic",
+    "metar": "SBST",
+    "metar_max_age_min": 90
+  },
+  "morro-do-maluf": {
+    "name": "Morro do Maluf",
+    "surfline_spot_id": "5842041f4e65fad6a7708e8c",
+    "lat": -23.997,
+    "lon": -46.256,
+    "tz": "America/Sao_Paulo",
+    "facing": 145,
+    "tide_datum_offset": 0.8,
+    "min_surfable_m": 0.45,
+    "directional_attenuation": [
+      [
+        135,
+        195,
+        0.85
+      ],
+      [
+        196,
+        230,
+        0.65
+      ],
+      [
+        80,
+        134,
+        0.5
+      ]
+    ],
+    "attenuation_default": 0.3,
+    "ideal_tide": {
+      "min_m": 0.3,
+      "max_m": 1.2,
+      "preferred_trend": "ANY"
+    },
+    "tide_model": "santos_harmonic",
+    "metar": "SBST",
+    "metar_max_age_min": 90
+  }
+}

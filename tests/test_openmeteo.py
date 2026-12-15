@@ -1,0 +1,110 @@
+import json
+
+import pytest
+
+from surf import openmeteo as OM
+from surf.http import ProviderError
+from tests.helpers import load, payloads
+
+
+def test_requests_all_spectral_components_and_models():
+    for v in ("swell_wave_height", "secondary_swell_wave_period", "wind_wave_direction",
+              "sea_level_height_msl"):
+        assert v in OM.MARINE_VARS
+    assert {"wind_gusts_10m", "pressure_msl"} <= set(OM.WIND_VARS)
+    assert OM.MARINE_US == ("ncep_gfswave016", "ncep_gfswave025")
+    assert set(OM.WIND_MODELS.values()) == {"ecmwf_ifs025", "gfs_seamless"}
+    assert OM.WEIGHTS == {"eu": 0.6, "us": 0.4}
+
+
+def test_parse_real_ensemble():
+    r = OM.parse(*payloads())
+    assert len(r["hours"]) == 72
+    h = r["hours"][12]
+    assert set(h["members"]) == {"eu", "us"} and set(h["wind_members"]) == {"eu", "us"}
+    assert len(h["swells"]) == 2 and h["pressure_hpa"] > 950
+    assert all(x["gust_kt"] >= x["wind_kt"] - 0.5 for x in r["hours"])
+
+
+def test_blend_weights_and_vector_direction():
+    a, b = {"h": 1.0, "p": 10, "d": 350}, {"h": 0.5, "p": 15, "d": 10}
+    m = OM.blend_train(a, b, 0.6, 0.4)
+    assert m["h"] == pytest.approx(0.8) and m["p"] == pytest.approx(12)
+    assert min(m["d"], 360 - m["d"]) < 10  # through north, not 180
+    assert OM.blend_train(a, None, 0.6, 0.4) is a
+
+
+def test_wdir_vector_mean():
+    assert OM.wdir([(350, 1), (10, 1)]) == pytest.approx(0, abs=1e-6) or \
+        OM.wdir([(350, 1), (10, 1)]) == pytest.approx(360, abs=1e-6)
+    assert OM.wdir([(90, 3), (180, 1)]) == pytest.approx(108.4, abs=0.1)
+    assert OM.wdir([]) is None
+
+
+def test_pair_swells_matches_by_direction():
+    eu = [{"h": 0.9, "p": 4, "d": 120}, {"h": 0.6, "p": 8, "d": 172}]
+    us = [{"h": 0.7, "p": 9, "d": 168}, {"h": 0.5, "p": 5, "d": 115}]  # labels swapped
+    pairs = OM.pair_swells(eu, us)
+    assert pairs[0] == (eu[0], us[1]) and pairs[1] == (eu[1], us[0])
+
+
+def test_single_member_when_us_missing():
+    marine, weather = payloads()
+    r = OM.parse({"eu": marine["eu"]}, weather)
+    assert all(set(h["members"]) == {"eu"} for h in r["hours"])
+    assert r["hours"][5]["swells"] == r["hours"][5]["members"]["eu"]["swells"]
+
+
+def test_wind_members_unsuffixed_fallback():
+    w = {"hourly": {"time": [1, 2], "wind_speed_10m": [3, 4], "wind_direction_10m": [90, 90],
+                    "wind_gusts_10m": [5, 6], "pressure_msl": [1010, 1011]}}
+    assert set(OM._wind_members(w)) == {"eu"}
+
+
+def test_tides_alternate_and_datum_offset():
+    a = OM.parse(*payloads())
+    b = OM.parse(*payloads(), datum_offset=0.8)
+    types = [t["type"] for t in a["tides"]]
+    assert len(types) >= 8 and all(x != y for x, y in zip(types, types[1:]))
+    assert [t["h"] for t in b["tides"]] == pytest.approx([t["h"] + 0.8 for t in a["tides"]])
+
+
+def test_all_null_marine_raises():
+    marine, weather = payloads()
+    eu = json.loads(json.dumps(marine["eu"]))
+    n = len(eu["hourly"]["time"])
+    for k in ("wave_height", "swell_wave_height"):
+        eu["hourly"][k] = [None] * n
+    with pytest.raises(ProviderError, match="nulls"):
+        OM.parse({"eu": eu}, weather)
+
+
+class Resp:
+    def __init__(self, status, body):
+        self.status_code, self._body = status, body
+        self.headers = {"Content-Type": "application/json"}
+
+    def json(self):
+        return self._body
+
+
+class ModelSession:
+    """Fake session: ncep_gfswave016 has no data at Santos (HTTP 400, as live)."""
+    def __init__(self):
+        self.calls = []
+
+    def get(self, url, params=None, timeout=None):
+        m = params.get("models")
+        self.calls.append(m)
+        if url == OM.WEATHER_URL:
+            return Resp(200, load("om_weather"))
+        if m == "ncep_gfswave016":
+            return Resp(400, {"error": True, "reason": "No data is available for this location"})
+        return Resp(200, load("om_marine_eu" if m == "best_match" else "om_marine_us"))
+
+
+def test_fetch_falls_back_to_gfswave025():
+    sess = ModelSession()
+    r = OM.fetch(-23.97, -46.35, sess=sess)
+    assert r["models_used"] == ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"]
+    assert sess.calls[:3] == ["best_match", "ncep_gfswave016", "ncep_gfswave025"]

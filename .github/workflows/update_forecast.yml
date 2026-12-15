@@ -1,0 +1,93 @@
+name: Update forecast
+
+on:
+  schedule:
+    # Minute 15: SBST METARs are issued at :00 and reach aviationweather.gov ~:10,
+    # so the current block gets a ~15-min-old observation (limit is 90 min).
+    - cron: "15 9-23,0 * * *"   # hourly, 06h-21h BRT (UTC-3)
+    - cron: "15 3,6 * * *"      # night, 00h and 03h BRT
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "surf/**"
+      - "surf_fetch.py"
+      - "spots.json"
+      - "requirements.txt"
+      - "scripts/**"
+      - ".github/workflows/update_forecast.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Ensure DejaVu fonts (frame layout is tuned for them)
+        run: |
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf || {
+            sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core; }
+
+      - name: Tests (offline)
+        run: python -m pytest -q
+
+      - id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Restore last published files
+        # Pages deploys replace the whole site. Pulling the current files first
+        # means a spot whose fetch fails keeps serving its last good data
+        # (surf_fetch never overwrites a spot that failed).
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          for s in $(python -c "import json; print(' '.join(k for k in json.load(open('spots.json')) if not k.startswith('_')))"); do
+            mkdir -p "output/$s"
+            for f in forecast.json forecast.png forecast.bmp forecast.bin; do
+              curl -fsSL --retry 2 -o "output/$s/$f" "$BASE_URL/$s/$f" || rm -f "output/$s/$f"
+            done
+          done
+
+      - name: Fetch forecasts
+        id: fetch
+        continue-on-error: true
+        run: python surf_fetch.py --all --render -v
+
+      - name: Warn on failed spots
+        if: steps.fetch.outcome == 'failure'
+        run: echo "::warning::At least one spot failed to fetch; its previously published files were kept."
+
+      - name: Build index.html
+        run: python scripts/build_index.py
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: output
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

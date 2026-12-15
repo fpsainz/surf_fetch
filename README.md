@@ -1,0 +1,352 @@
+# surf_fetch
+
+Coletor leve de previsão de ondas para um display **e-paper controlado por ESP32**.
+Ele roda no GitHub Actions (sem servidor próprio), cruza vários modelos e fontes, calcula
+a qualidade do surf, publica um `forecast.json` de ~2 KB por pico e já gera o frame
+1-bit pronto para a tela.
+
+```
+GitHub Actions (1h de dia / 3h de madrugada)
+  └─> surf_fetch.py --all --render
+        Surfline (primário, hoje bloqueado) ─┐
+        Open-Meteo MFWAM+WW3 / ECMWF+GFS ────┼─> quality ─> output/<pico>/forecast.json (~2 KB)
+        METAR SBST (vento ao vivo, ≤90 min) ─┤                              forecast.bin  (1bpp)
+        Maré harmônica Santos (FEMAR) ───────┘                              forecast.png/.bmp
+  └─> GitHub Pages ──HTTP──> ESP32 (deep sleep)
+```
+
+## Rodando localmente
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+.venv/bin/python surf_fetch.py --all --render -v     # todos os picos do spots.json
+.venv/bin/python surf_fetch.py --spot morro-do-maluf --render -v
+.venv/bin/python surf_fetch.py --spot "Itamambuca"   # nome fora do spots.json: busca no Surfline
+.venv/bin/python surf_fetch.py --spot-id <24-chars>  # ID direto (reaproveita a config se o ID estiver no spots.json)
+.venv/bin/python surf_fetch.py --provider openmeteo  # força o fallback
+.venv/bin/python surf_fetch.py --render --size 400x300   # também gera PNG/BMP/BIN
+
+.venv/bin/python -m pytest -q                        # testes (offline, usam fixtures)
+```
+
+Cada pico grava em `output/<chave>/` (`forecast.json`, `.png`, `.bmp`, `.bin`).
+`--out` muda o caminho do JSON quando se roda um pico só.
+
+Códigos de saída: `0` = ok, `1` = algum pico ficou sem nenhum provedor (o `forecast.json`
+anterior desse pico **não** é sobrescrito, então o ESP32 continua com o último dado válido).
+
+### Configurando picos — `spots.json` (perfil oceanográfico)
+
+```json
+"quebra-mar": {
+  "name": "Quebra-Mar", "surfline_spot_id": "5842041f4e65fad6a7708efa",
+  "lat": -23.972, "lon": -46.351, "tz": "America/Sao_Paulo",
+  "facing": 190, "tide_datum_offset": 0.8, "min_surfable_m": 0.4,
+  "directional_attenuation": [[170, 225, 0.85], [130, 169, 0.60], [70, 129, 0.35]],
+  "attenuation_default": 0.25,
+  "ideal_tide": {"min_m": 0.2, "max_m": 1.0, "preferred_trend": "RISING"}
+}
+```
+
+| campo | significado |
+|---|---|
+| `surfline_spot_id` | `spotId` de 24 caracteres. Com ele o coletor chama `wave`/`wind`/`tides`/`conditions` direto, sem `/search/site` (a chave antiga `surfline_id` ainda é aceita) |
+| `facing` | para onde a praia "olha" (graus, rumo ao mar). Vento vindo do mar (±45°) é `Onshore`, da terra (±45°) é `Offshore`, e o resto é `Cross-shore` |
+| `min_surfable_m` | abaixo dessa altura efetiva a nota fica limitada a 2.5 (FLAT/RUIM), mesmo com terral perfeito |
+| `directional_attenuation` | setores `[min°, max°, fator]` da direção do swell (de onde vem). Limites inclusivos em graus inteiros (a direção é arredondada); vale o primeiro que casar; `min > max` atravessa o norte (ex.: `[340, 20, f]`) |
+| `attenuation_default` | fator para qualquer ângulo fora dos setores |
+| `ideal_tide` | faixa de maré boa (`min_m`/`max_m`, no datum já corrigido) e tendência preferida `RISING`/`FALLING`/`ANY` |
+| `tide_model` | `santos_harmonic` usa a maré harmônica de Santos; sem o campo, vale a curva do provider |
+| `tide_z0_m` | *(opcional)* nível médio sobre o zero da DHN no modelo harmônico (padrão 0.77) |
+| `tide_datum_offset` | metros somados à maré do Open-Meteo (nível médio) para aproximar o Zero Hidrográfico, usado quando o harmônico está desligado |
+| `metar` / `metar_max_age_min` | estação METAR cujo vento substitui o do bloco atual se a observação tiver até N minutos (padrão 90) |
+| `swell_attenuation` | *(legado)* fator único, usado quando não há setores |
+
+Atenuação e `tide_datum_offset` valem **só** para dados do Open-Meteo. A altura de
+arrebentação do Surfline já é medida no pico e passa sem alteração.
+
+## Motor de qualidade (`surf/quality.py`)
+
+Calculado hora a hora e agregado em blocos de 3 h. Todas as constantes ficam no topo do
+módulo para calibrar sem mexer na lógica.
+
+1. **Swell dominante.** O Open-Meteo rotula primário/secundário pela altura *em mar
+   aberto*, e no litoral de SP os rótulos trocam a cada poucas horas entre um swell S de
+   ~8 s e uma ondulação ESE de ~4 s. Por isso o motor reordena os dois pela **energia
+   efetiva no pico** (H_ef² × T, já com atenuação). "Primário" é o que de fato chega na bancada.
+2. **Altura efetiva:** `H_i,ef = H_i × atenuação(dir_i) × (1 + max(0, (T_i − 10) × 0.03))`;
+   `H = √(H1,ef² + H2,ef²) + 0.3 × H_vaga`. A faixa exibida é `surf_min/max = 0.8H / 1.2H`
+   (dispersão de série).
+3. **Energia (`energy_kj`):** fluxo de energia em águas profundas, `0.49 × H² × T`, em
+   kJ por segundo por metro de crista (= kW/m). Rótulos: `FRACA` < 2, `MÉDIA` < 8,
+   `FORTE` < 20, senão `PESADA`.
+4. **Limpeza (`cleanliness`, 0–100):** começa em 90.
+   - Vaga local/swell acima de 0.3 tira até −40.
+   - Mar cruzado (2º swell ≥ 50% do 1º, ≥ 0.15 m, a mais de 45° de diferença) tira até −25.
+   - Terral até 16 kt dá +10; acima disso, penalidade.
+   - Maral acima de 8 kt tira de −30 a −60; vento lateral acima de 5 kt também penaliza.
+   - Rajada acima de 22 kt tira −25.
+5. **Nota (`score`, 0–10):**
+   `10 × (0.40·tamanho + 0.35·(período+energia) + 0.25·maré) × (0.35 + 0.65·limpeza)`.
+   A limpeza multiplica a nota, então mar mexido derruba qualquer ondulação. Abaixo de
+   `min_surfable_m` a nota é limitada a 2.5. Rótulos: `FLAT` < 2, `RUIM` < 4,
+   `REGULAR` < 6, `BOM` < 8, `CLÁSSICO`.
+6. **Maré:** interpolação na série horária. Tendência `ENCHENDO`/`VAZANDO`/`PARADA`
+   (|Δ| < 4 cm/h). Dentro de `ideal_tide` vale 1.0, caindo linearmente até 0 a 50 cm fora
+   da faixa. Tendência contrária à preferida multiplica por 0.8; maré parada, por 0.9.
+7. **Melhores horários:** entre 06h e 18h, de hoje (só horas ainda por vir) e de amanhã.
+   O motor parte da hora de maior nota e cresce para os lados enquanto os vizinhos
+   estiverem a até 1 ponto dela, com no máximo 4 h. Diagnóstico gerado a partir da hora
+   de pico, ex.: `Swell SSE 8s • Lateral 2kt • Maré enchendo`.
+
+## Formato do `forecast.json` (schema `v: 3`, ~2.1 KB)
+
+```json
+{
+  "v": 3, "spot": "Morro do Maluf", "source": "open-meteo",
+  "updated": "2026-12-14T20:39:02-03:00", "updated_ts": 1797291542, "tz": "America/Sao_Paulo",
+  "blocks": [
+    {"time": "18:00", "ts": 1797282000, "h_min": 0.4, "h_max": 0.7, "period": 7,
+     "swell_dir": 160, "swell_card": "SSE", "wind_kt": 2, "gust_kt": 6, "wind_dir": 95,
+     "wind_type": "Cross-shore", "energy_kj": 1.1, "power_label": "FRACA", "cleanliness": 88,
+     "tide_trend": "VAZANDO", "score": 4.4, "rating": "REGULAR", "confidence": "MEDIA",
+     "is_best_slot": true, "live": true}
+  ],
+  "tides": [ {"time": "00:51", "ts": 1797306684, "type": "SECA", "h": 0.28} ],
+  "confidence": "MEDIA",
+  "wind_source": "METAR_SBST",
+  "models_used": ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"],
+  "tide_source": "HARM_SANTOS",
+  "tide_trend": "VAZANDO",
+  "best_window_today": null,
+  "best_window_tomorrow": {"window": "11h-15h", "start": 1797343200, "end": 1797357600,
+                           "score": 4.3, "rating": "REGULAR", "why": "Swell SSE 8s • Maral 4kt • Maré vazando"},
+  "metar_age_min": 12,
+  "fallback": "surfline: GET ... -> HTTP 403 (Cloudflare/WAF block)"
+}
+```
+
+- `blocks`: 4 blocos de 3 h a partir do bloco corrente (00/03/06/... no horário local).
+  `h_min`/`h_max` são a altura **efetiva na arrebentação**.
+- `is_best_slot`: no máximo um bloco, o de maior nota entre os 4, e só se a nota for
+  pelo menos 4.0 (REGULAR). Num dia flat nada é destacado.
+- `confidence` (bloco): o **pior** nível entre as horas do bloco. `confidence` (topo): média
+  dos 4 blocos exibidos, arredondada (um empate em .5 vai para baixo). Fica `null` quando
+  só há um modelo, por exemplo com o Surfline ou se o GFS-Wave cair.
+- `live: true` aparece só no bloco cujo vento veio do METAR. Nesse caso `wind_source` vale
+  `METAR_SBST` e `metar_age_min` diz a idade da observação. Sem METAR, `wind_source`
+  é `ENSEMBLE` (ou `SURFLINE`).
+- `tide_source`: `HARM_SANTOS` (harmônico), `OPEN_METEO` ou `SURFLINE`.
+- `best_window_today` fica `null` quando não sobra hora diurna hoje.
+- `tides`: as próximas 4 viradas. `tide_trend` no topo é a tendência agora.
+- `time` já vem no fuso do pico. `ts` (epoch UTC) serve para comparar com o NTP.
+- Qualquer valor pode ser `null`, e o firmware deve exibir `--`. Os textos têm acentos
+  (`MÉDIA`, `CLÁSSICO`, `Maré`) e são UTF-8; se o firmware desenhar texto próprio, a
+  fonte precisa cobrir Latin-1. O `.bin` já vem renderizado.
+- Direções são "de onde vem". Pontos cardeais em PT (`L` = leste, `O` = oeste).
+
+## Fontes de dados e resiliência
+
+### Surfline (primário, best-effort)
+Endpoints internos `services.surfline.com/kbyg/spots/forecasts/{wave,wind,tides,conditions}`
+com `units[...]=M/KTS`, `intervalHours=3`. O parser também converte FT/KPH/MPH caso as
+unidades venham diferentes.
+
+**Status no teste real (2026-12-14):** tanto `/search/site` quanto a chamada direta
+`/kbyg/spots/forecasts/wave?spotId=...` responderam **HTTP 403 com challenge do
+Cloudflare** a partir desta rede, mesmo com `User-Agent`/`Accept` de navegador.
+Cabeçalhos resolvem só filtros triviais de UA, não um challenge JS, e o projeto
+deliberadamente **não** tenta contornar isso. Os runners do GitHub Actions (IPs Azure)
+tendem a ser bloqueados com ainda mais frequência. Além disso, essa API não é pública e
+o uso automatizado vai contra os termos do Surfline. Por isso o parser do Surfline foi
+testado contra payloads **sintéticos** (`tests/fixtures/surfline_sample.py`), que seguem
+o formato conhecido. Substitua-os por uma captura real quando houver uma.
+
+### Open-Meteo: ensemble multi-modelo (fallback, validado ao vivo)
+Gratuito, sem chave, oficial e sem bloqueio de datacenter. É ele que gera o
+`forecast.json` hoje. Cada modelo é consultado em requisição separada, porque o
+Open-Meteo descarta **em silêncio** um modelo sem dados numa requisição combinada, e
+aí as chaves perdem o sufixo e ficam ambíguas.
+
+| papel | modelo | observação |
+|---|---|---|
+| Ondas EU | `best_match` | no litoral de SP resolve para Météo-France **MFWAM** (`ecmwf_wam025` só devolve nulos nesta célula costeira) |
+| Ondas US | `ncep_gfswave016` → `ncep_gfswave025` | o WW3 0.16° **não cobre Santos** (HTTP 400 "No data"), então o coletor cai para o 0.25° global e registra o usado em `models_used` |
+| Vento EU / US | `ecmwf_ifs025` / `gfs_seamless` | velocidade, direção, rajada e `pressure_msl` |
+
+- **Combinação:** 60% EU / 40% US. Altura e período em média linear, direções em média
+  vetorial. Antes da média, os swells dos dois modelos são **pareados por direção**,
+  porque cada modelo rotula primário/secundário pela própria altura em mar aberto.
+- **Confiança** (`quality.confidence`), comparando EU × US hora a hora. Conta 1 ponto
+  cada: altura bruta com diferença > 0.35 m, período dominante no pico > 3 s, vento > 6 kt.
+  Terral num modelo e Maral no outro conta 2, desde que os dois tenham ≥ 5 kt (abaixo
+  disso a direção é ruído). 0 pontos = `ALTA`, 1 = `MEDIA`, 2 ou mais = `BAIXA`.
+- **Limitação:** as alturas são de células oceânicas de ~5–25 km. A atenuação
+  direcional do perfil faz a ponte até a arrebentação.
+
+### METAR SBST: vento real no bloco atual (`surf/metar.py`)
+`https://aviationweather.gov/api/data/metar?ids=SBST&format=json`, da Base Aérea de
+Santos (Guarujá), entre os dois picos.
+- **Trava de frescor:** a observação só vale com **até 90 min** (`metar_max_age_min`) e
+  não pode estar no futuro. A base não opera 24/7: no teste real às 20h39, o último
+  boletim era das 18h (158 min) e foi descartado.
+- Qualquer falha de rede ou de formato devolve `None`, e o vento multi-modelo continua.
+- Quando vale, substitui o vento **só do bloco atual**, que é reclassificado contra o
+  `facing` do pico.
+- `VRB` e calmaria viram direção `null`.
+
+### Maré harmônica de Santos (`surf/tides.py`, `"tide_model": "santos_harmonic"`)
+Síntese harmônica completa: argumentos astronômicos, correções nodais f/u e convenção
+Foreman/T_TIDE.
+- **Constantes:** marégrafo **Torre Grande** (Porto de Santos), catálogo **FEMAR 2017**:
+  Q1, O1, P1, K1, N2, M2, S2, K2, M3. Elas estão reproduzidas na Tabela 5.1 de
+  [Prats (2017), tese USP](https://teses.usp.br/teses/disponiveis/3/3147/tde-05122017-135443/publico/RaphaeldeCamposPratsCorr17.pdf).
+- **Convenção de fase:** a FEMAR dá a fase no horário local (UTC−3); o código converte
+  para Greenwich somando 3h × velocidade angular. A conversão foi conferida contra a
+  análise anual de 1980 (Harari & Camargo), citada em
+  [Schettini et al. 2019](https://journals.usp.br/bjoce/article/download/164298/157615/380640):
+  M2 175°/173°, S2 181°/179°, K1 188°/187°, O1 123°/124°.
+- **M4** vem dessa mesma análise de 1980. **MS4** ficou de fora: não achei valor
+  publicado para Santos, e a amplitude é de poucos centímetros.
+- **Z0 = 0.77 m** sobre o zero da DHN (carta 1701), conforme as tábuas IO-USP 2026–2027.
+  Dá para sobrescrever com `tide_z0_m`.
+- **Anomalia meteorológica:** só o efeito barômetro inverso, −1 cm por hPa acima de
+  1013.25, a partir da `pressure_msl` do ensemble. O empilhamento por vento **não** é modelado.
+- **Validação contra a tábua oficial da DHN** (Porto de Santos, 21–22/jul/2026, boletim
+  CHM/Praticagem SP):
+
+| DHN | harmônico | Δt | Δh |
+|---|---|---|---|
+| 21/07 06:46 1.08 | preamar | −23 min | +0.01 |
+| 21/07 12:55 0.61 | baixa-mar | −10 min | −0.03 |
+| 21/07 18:51 0.83 | preamar | −38 min | +0.03 |
+| 22/07 02:51 0.52 | baixa-mar | −44 min | +0.05 |
+| 22/07 08:02 1.02 | preamar | −43 min | −0.04 |
+| 22/07 13:25 0.73 | baixa-mar | +6 min | −0.02 |
+
+  Na tarde de 22/07 a DHN mostra uma "maré dupla" de quadratura (0.82 / 0.74 / 0.84 m)
+  que o modelo **não** reproduz, porque ela depende das componentes de águas rasas das
+  44 que a DHN usa. Para comparar: o Open-Meteo e o tide-forecast.com ficam cerca de
+  1 h **adiantados** em relação a este harmônico em dez/2026, enquanto a DHN fica ~25 min
+  atrasada, por isso o harmônico é a curva preferida.
+- Com `tide_model` ausente, volta para a curva do Open-Meteo + `tide_datum_offset`.
+
+### Stormglass (avaliado, não implementado)
+Exige API key, e o plano grátis tem 10 req/dia. Com cron de 3 h (8 execuções × onda+maré),
+dá ~16 req/dia, então estoura. Só valeria com cron de 6 h ou como terceira camada.
+
+A ordem de tentativa é `--provider auto` = Surfline e, em caso de falha, Open-Meteo.
+Novos provedores entram em `PROVIDERS` no `surf_fetch.py`, devolvendo o mesmo formato
+normalizado (`hours`/`tide_series`/`tides`, documentado no topo de `surf/quality.py`).
+
+## Pré-renderização (`--render`): recomendado
+
+Gerar o frame no Python **vale a pena** e deve ser o caminho principal para a tela:
+
+- O ESP32 não precisa de fontes, layout nem lógica de desenho: menos flash, menos RAM e
+  firmware mais simples. Mudar o visual vira só um commit no Python.
+- O `forecast.bin` é o framebuffer cru (1 bit/pixel, MSB primeiro, **bit 1 = preto**).
+  Em 400x300 são exatamente 15 000 bytes, sem decodificar PNG/zlib no ESP32:
+  `display.drawBitmap(0, 0, buf, 400, 300, GxEPD_BLACK);` (GxEPD2).
+  Drivers que usam bit 1 = branco (ex.: `writeImage` da Waveshare) só precisam inverter.
+- O `forecast.json` continua útil para saber se o dado está velho (`updated_ts`), para
+  desenhar um overlay de "dados atrasados" ou para um modo de layout no firmware.
+
+Layout do frame, de cima para baixo:
+1. Nome do pico, confiança geral (`CONF ●●○`: 3 bolinhas = ALTA, 2 = MEDIA, 1 = BAIXA),
+   hora da coleta e fonte (`SL`/`OM`).
+2. Faixa invertida com o **melhor horário** (hoje ou amanhã, o de maior nota) e o diagnóstico.
+3. Quatro blocos de 3 h com altura, período/direção (a seta aponta para onde o swell vai),
+   vento e tipo, energia, estrelas (nota/2, com meia estrela) e o rótulo com a nota.
+   Bolinhas pequenas ao lado da hora mostram a confiança do bloco, e a etiqueta `LIVE`
+   marca o bloco com vento medido no METAR. O bloco com `is_best_slot` aparece em
+   caixa preta com texto branco.
+4. Tendência atual e as próximas 4 marés.
+
+Resoluções testadas: 400x300 (4.2") e 800x480 (7.5") ficam bem. 296x128 (2.9") ainda
+renderiza, mas fica ilegível com esse volume de informação e pede um layout dedicado.
+
+## Publicação automática: GitHub Actions + GitHub Pages
+
+O workflow [.github/workflows/update_forecast.yml](.github/workflows/update_forecast.yml)
+coleta, renderiza e publica no Pages. A pasta `output/` **não** é commitada (está no
+`.gitignore`): ela vai como artifact do Pages.
+
+### Ativação (uma vez)
+1. Crie o repositório no GitHub e faça push da branch `main`.
+2. **Settings → Pages → Build and deployment → Source: _GitHub Actions_.**
+   Sem isso o passo `configure-pages` falha.
+3. Se o repositório for privado, o Pages exige um plano pago (Pro/Team). Em repositório
+   público é grátis, inclusive os minutos de Actions.
+4. Rode uma vez à mão: **Actions → Update forecast → Run workflow**. Depois disso o
+   agendamento assume.
+
+### Quando roda
+| gatilho | quando (UTC) | em Brasília (UTC−3) |
+|---|---|---|
+| `schedule` diurno | `15 9-23,0 * * *` | de hora em hora, 06:15 às 21:15 |
+| `schedule` madrugada | `15 3,6 * * *` | 00:15 e 03:15 |
+| `workflow_dispatch` | botão na aba Actions | quando você quiser |
+| `push` em `main` | mudanças em `surf/**`, `surf_fetch.py`, `spots.json`, `requirements.txt`, `scripts/**` ou no próprio workflow | |
+
+- **Minuto 15 de propósito:** o METAR de SBST é emitido no minuto 00 e chega à API por
+  volta do :10, então a coleta pega uma observação de ~15 min, bem dentro da trava de 90.
+- O GitHub pode atrasar agendamentos em horários de pico, e **desativa o cron após 60
+  dias sem atividade no repositório** (um commit qualquer reativa).
+- São 18 execuções por dia, de cerca de 1 min cada. Em repositório privado isso dá
+  ~550 min/mês, dentro dos 2 000 do plano grátis.
+
+### O que o job faz
+1. Instala as dependências, garante as fontes DejaVu (o layout é calibrado para elas) e
+   roda os testes offline. Se algum teste falhar, nada é publicado.
+2. **Restaura a última publicação:** baixa do Pages os arquivos atuais de cada pico.
+   Como o deploy via artifact substitui o site inteiro, é isso que permite que um pico
+   que falhou continue servindo o último dado válido, já que o `surf_fetch` não
+   sobrescreve um pico com falha. O ESP32 percebe o atraso pelo `updated_ts`.
+3. `python surf_fetch.py --all --render -v`. Se algum pico falhar, o job segue e deixa
+   um *warning* na execução, em vez de derrubar a publicação dos outros.
+4. `python scripts/build_index.py` gera um `index.html` leve com os frames lado a lado e
+   links para JSON, BIN, PNG e BMP.
+5. `upload-pages-artifact` publica `output/`, e o job `deploy` usa `deploy-pages` no
+   environment `github-pages`.
+
+### URLs publicadas
+```
+https://<usuario>.github.io/<repo>/                              página de visualização
+https://<usuario>.github.io/<repo>/<pico>/forecast.json          dados (schema v3, ~2 KB)
+https://<usuario>.github.io/<repo>/<pico>/forecast.bin           framebuffer 400x300 1bpp (15 000 bytes)
+https://<usuario>.github.io/<repo>/<pico>/forecast.png | .bmp    imagem do frame
+```
+`<pico>` é a chave no `spots.json`: `quebra-mar` ou `morro-do-maluf`. O GitHub Pages
+serve com cache de ~10 min (`Cache-Control: max-age=600`), o que é irrelevante para um
+ESP32 que acorda de hora em hora.
+
+## Próxima etapa: ESP32
+1. Acorda do deep sleep, conecta no Wi-Fi e sincroniza NTP.
+2. `GET .../<pico>/forecast.bin` (15 KB) e `forecast.json`. Dá para alternar entre picos
+   a cada ciclo ou por botão.
+3. Se `now - updated_ts > 3 h`, desenha um aviso de "dados atrasados" (com coleta
+   horária, 3 h já indica falha repetida).
+4. Envia o buffer para o display, faz hibernate do painel e volta a dormir, por 1 h de
+   dia e por 3 h de madrugada, acompanhando o agendamento.
+
+## Estrutura
+
+```
+surf_fetch.py        CLI / orquestração / fallback / escrita atômica
+spots.json           picos configurados
+surf/http.py         sessão HTTP, retries, detecção de bloqueio
+surf/surfline.py     provider Surfline (busca + wave/wind/tides/conditions)
+surf/openmeteo.py    provider Open-Meteo: ensemble MFWAM + WW3, ECMWF + GFS
+surf/model.py        cardinais, offshore/onshore, extremos de maré, JSON final
+surf/quality.py      motor de qualidade: altura efetiva, energia, limpeza, nota, melhores horários
+surf/tides.py        maré harmônica de Santos (Torre Grande/FEMAR) + barômetro inverso
+surf/metar.py        vento real SBST com trava de frescor
+surf/render.py       frame 1-bit PNG/BMP/BIN (Pillow)
+scripts/build_index.py  index.html de visualização para o Pages
+.github/workflows/update_forecast.yml  coleta agendada + deploy no GitHub Pages
+tests/               pytest (fixtures reais Open-Meteo/METAR, sintéticas Surfline, tábua DHN)
+output/<pico>/       artefatos gerados (gitignored)
+```
