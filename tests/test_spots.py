@@ -53,7 +53,7 @@ def test_datum_offset_passed_to_openmeteo(monkeypatch):
         return {"source": "open-meteo", "hours": [], "tide_series": [], "tides": [], "extra": {}}
     monkeypatch.setattr(openmeteo, "fetch", fake_om)
     surf_fetch.try_openmeteo(cfg_for("quebra-mar"))
-    assert calls == {"datum_offset": 0.8, "lat": -23.972, "lon": -46.351}
+    assert calls == {"datum_offset": 0.8, "lat": -23.972, "lon": -46.351, "tz": "America/Sao_Paulo"}
 
 
 def test_spots_enable_harmonic_tide_and_metar():

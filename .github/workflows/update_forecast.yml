@@ -58,10 +58,10 @@ jobs:
       - name: Record run start
         run: echo "RUN_START=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Fetch forecasts (Open-Meteo; Surfline stays available for manual runs)
+      - name: Fetch forecasts (Open-Meteo, 14 days; 792x272 frame for the CrowPanel 5.79")
         id: fetch
         continue-on-error: true   # a failed spot keeps its restored files; see status.json
-        run: python surf_fetch.py --all --provider openmeteo --render -v
+        run: python surf_fetch.py --all --provider openmeteo --render --size 792x272 -v
 
       - name: History, status.json and index.html
         run: python scripts/pages.py finalize --run-start "$RUN_START"

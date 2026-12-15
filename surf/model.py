@@ -15,8 +15,10 @@ import math
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 BEST_SLOT_MIN_SCORE = 4.0  # only highlight a block that is at least REGULAR
+# ...and only a block with daylight (block["daylight"], from quality.py): a night run
+# must not highlight 03h. Blocks without the flag (older callers) count as daylight.
 BLOCK_HOURS = 3
 N_BLOCKS = 4
 N_TIDES = 4
@@ -131,7 +133,7 @@ def build_output(*, spot: str, source: str, blocks: list[dict], tides: list[dict
     def hhmm(ts: int) -> str:
         return datetime.fromtimestamp(ts, zone).strftime("%H:%M")
 
-    out_blocks = []
+    out_blocks, lit = [], []
     for b in sorted(blocks, key=lambda b: b["ts"]):
         if b["ts"] < first:
             continue
@@ -156,11 +158,12 @@ def build_output(*, spot: str, source: str, blocks: list[dict], tides: list[dict
             "confidence": b.get("confidence"),
             "is_best_slot": False,
         })
+        lit.append(b.get("daylight", True))
         if b.get("live"):
             out_blocks[-1]["live"] = True
         if len(out_blocks) == N_BLOCKS:
             break
-    scored = [b for b in out_blocks if b["score"] is not None]
+    scored = [b for b, day in zip(out_blocks, lit) if b["score"] is not None and day]
     if scored:
         top = max(scored, key=lambda b: (b["score"], -b["ts"]))
         top["is_best_slot"] = top["score"] >= BEST_SLOT_MIN_SCORE

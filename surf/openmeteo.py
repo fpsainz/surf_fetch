@@ -14,11 +14,18 @@ Each hour keeps the raw members so quality.py can score model agreement.
 
 Sea level (`sea_level_height_msl`) exists only in the EU member; it is the
 fallback tide curve when the harmonic Santos model is disabled.
+
+Horizon: 14 days are requested from both APIs. At Santos (2026-12) MFWAM stops
+after ~10 days and GFS-Wave covers all 14; hours a model leaves null are dropped
+from that member, so the tail is US-only instead of "blended with zero".
+The same weather call also brings temperature/weather code (hourly) and the
+daily summary used by the 14-day strip (`parse_weather`).
 """
 from __future__ import annotations
 
 import logging
 import math
+from datetime import datetime, timedelta, timezone
 
 from . import model
 from .http import ProviderError, get_json, make_session
@@ -32,6 +39,10 @@ TRAINS = {"swell": "swell_wave", "swell2": "secondary_swell_wave", "wind_wave": 
 MARINE_VARS = ",".join([f"{p}_{k}" for p in TRAINS.values() for k in ("height", "period", "direction")]
                        + ["wave_height", "sea_level_height_msl"])
 WIND_VARS = ("wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "pressure_msl")
+WX_HOURLY = ("temperature_2m", "weather_code")
+DAILY_VARS = ("temperature_2m_max", "temperature_2m_min", "precipitation_probability_max",
+              "weather_code", "wind_speed_10m_max", "wind_direction_10m_dominant")
+FORECAST_DAYS = 14
 
 MARINE_EU = ("best_match",)
 MARINE_US = ("ncep_gfswave016", "ncep_gfswave025")
@@ -103,8 +114,11 @@ def _marine_member(payload: dict) -> dict[int, dict]:
                 "d": _at(_series(payload, f"{prefix}_direction"), i)}
     out = {}
     for i, t in enumerate(ts):
-        out[t] = {"swells": [s for s in (train(TRAINS["swell"], i), train(TRAINS["swell2"], i)) if s],
-                  "wind_wave": train(TRAINS["wind_wave"], i),
+        swells = [s for s in (train(TRAINS["swell"], i), train(TRAINS["swell2"], i)) if s]
+        ww = train(TRAINS["wind_wave"], i)
+        if not swells and ww is None:
+            continue  # beyond this model's horizon: no wave data at all this hour
+        out[t] = {"swells": swells, "wind_wave": ww,
                   "sea": _at(_series(payload, "sea_level_height_msl"), i)}
     return out
 
@@ -142,7 +156,7 @@ def parse(marine: dict[str, dict], weather: dict, *, datum_offset: float = 0.0) 
             raise ProviderError("Open-Meteo marine returned only nulls (point on land?)")
     members = {k: _marine_member(v) for k, v in marine.items() if _has_waves(v)}
     winds = _wind_members(weather)
-    ts_all = sorted(members["eu"])
+    ts_all = sorted(set().union(*members.values()))
 
     hours = []
     for t in ts_all:
@@ -170,10 +184,65 @@ def parse(marine: dict[str, dict], weather: dict, *, datum_offset: float = 0.0) 
             "wind_members": {k: {"kt": w["kt"], "dir": w["dir"]} for k, w in wm.items()},
         })
 
-    sea = [(t, members["eu"][t]["sea"]) for t in ts_all]
+    sea = [(t, members["eu"][t]["sea"]) for t in sorted(members["eu"])]
     series = [(t, h + datum_offset) for t, h in sea if h is not None]
     tides = model.tide_extremes([t for t, _ in sea], [None if h is None else h + datum_offset for _, h in sea])
-    return {"hours": hours, "tide_series": series, "tides": tides}
+    return {"hours": hours, "tide_series": series, "tides": tides, "weather": parse_weather(weather)}
+
+
+def _pick(section: dict, var: str) -> dict[str, list]:
+    """Per-model columns of one variable ({"eu": [...], "us": [...]}), with the
+    unsuffixed fallback when the API answered for a single model."""
+    out = {}
+    for tag, m in WIND_MODELS.items():
+        col = section.get(f"{var}_{m}")
+        if col and any(x is not None for x in col):
+            out[tag] = col
+    if not out and section.get(var):
+        out["eu"] = section[var]
+    return out
+
+
+def _blend_at(cols: dict[str, list], i: int, categorical: bool = False):
+    vals = {k: _at(c, i) for k, c in cols.items()}
+    vals = {k: v for k, v in vals.items() if v is not None}
+    if not vals:
+        return None
+    if categorical:  # weather codes don't average: prefer ECMWF, else GFS
+        return vals.get("eu", vals.get("us"))
+    return wmean([(v, WEIGHTS[k]) for k, v in vals.items()])
+
+
+def parse_weather(weather: dict) -> dict:
+    """Hourly temperature/weather code and the daily summary, ECMWF+GFS blended.
+    -> {"hourly": {ts: {"temp", "code"}}, "daily": [{"date", "tmax", "tmin", "rain",
+    "code", "wind_kt", "wind_dir"}]}. Missing variables give empty/None fields."""
+    weather = weather or {}
+    hourly = weather.get("hourly") or {}
+    ts = hourly.get("time") or []
+    temp, code = _pick(hourly, "temperature_2m"), _pick(hourly, "weather_code")
+    hours = {}
+    if temp or code:
+        for i, t in enumerate(ts):
+            hours[t] = {"temp": _blend_at(temp, i), "code": _blend_at(code, i, categorical=True)}
+
+    daily = weather.get("daily") or {}
+    dts = daily.get("time") or []
+    cols = {v: _pick(daily, v) for v in DAILY_VARS}
+    offset = timedelta(seconds=weather.get("utc_offset_seconds") or 0)
+    days = []
+    for i, t in enumerate(dts):
+        wd = {k: _at(c, i) for k, c in cols["wind_direction_10m_dominant"].items()}
+        days.append({
+            "date": (datetime.fromtimestamp(t, timezone.utc) + offset).date().isoformat(),
+            "tmax": _blend_at(cols["temperature_2m_max"], i),
+            "tmin": _blend_at(cols["temperature_2m_min"], i),
+            "rain": _blend_at(cols["precipitation_probability_max"], i),
+            "code": _blend_at(cols["weather_code"], i, categorical=True),
+            "wind_kt": _blend_at(cols["wind_speed_10m_max"], i),
+            "wind_dir": wdir([(d, WEIGHTS[k]) for k, d in wd.items()]),
+        })
+    return {"hourly": hours, "daily": days}
 
 
 # ------------------------------------------------------------------- fetch
@@ -190,10 +259,25 @@ def _first_with_data(sess, models: tuple[str, ...], params: dict) -> tuple[str, 
     return None
 
 
-def fetch(lat: float, lon: float, *, datum_offset: float = 0.0, days: int = 3, sess=None) -> dict:
-    """days=3 covers today + tomorrow's daylight + at least 48 h ahead."""
+def weather_params(lat: float, lon: float, *, days: int = FORECAST_DAYS, tz: str = "GMT") -> dict:
+    return {"latitude": lat, "longitude": lon, "timeformat": "unixtime", "forecast_days": days,
+            "timezone": tz, "hourly": ",".join(WIND_VARS + WX_HOURLY), "daily": ",".join(DAILY_VARS),
+            "wind_speed_unit": "kn", "models": ",".join(WIND_MODELS.values())}
+
+
+def fetch_weather(lat: float, lon: float, *, days: int = FORECAST_DAYS, tz: str = "GMT", sess=None) -> dict:
+    """Weather only (for providers that bring their own waves, e.g. Surfline)."""
     sess = sess or make_session()
-    common = {"latitude": lat, "longitude": lon, "timeformat": "unixtime", "forecast_days": days}
+    return parse_weather(get_json(sess, WEATHER_URL, weather_params(lat, lon, days=days, tz=tz)))
+
+
+def fetch(lat: float, lon: float, *, datum_offset: float = 0.0, days: int = FORECAST_DAYS,
+          tz: str = "GMT", sess=None) -> dict:
+    """14 days of waves + wind + weather. `tz` makes days start at local midnight
+    (timestamps stay unix) so the daily summary lines up with local dates."""
+    sess = sess or make_session()
+    common = {"latitude": lat, "longitude": lon, "timeformat": "unixtime", "forecast_days": days,
+              "timezone": tz}
     mparams = {**common, "hourly": MARINE_VARS, "cell_selection": "sea"}
     marine, used = {}, []
     for tag, models in (("eu", MARINE_EU), ("us", MARINE_US)):
@@ -203,8 +287,7 @@ def fetch(lat: float, lon: float, *, datum_offset: float = 0.0, days: int = 3, s
             marine[tag] = got[1]
     if not marine:
         raise ProviderError("no Open-Meteo wave model has data for this point")
-    weather = get_json(sess, WEATHER_URL, {**common, "hourly": ",".join(WIND_VARS),
-                                           "wind_speed_unit": "kn", "models": ",".join(WIND_MODELS.values())})
+    weather = get_json(sess, WEATHER_URL, weather_params(lat, lon, days=days, tz=tz))
     winds = _wind_members(weather)
     used += [WIND_MODELS[k] for k in winds]
     res = parse(marine, weather, datum_offset=datum_offset)

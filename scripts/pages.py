@@ -115,7 +115,14 @@ def history_line(key: str, fc: dict, run_ts: int) -> dict:
         "b": [[b.get(c) for c in BLOCK_COLUMNS] for b in fc.get("blocks", [])],
         "best": [win(fc.get("best_window_today")), win(fc.get("best_window_tomorrow"))],
         "tides": [[t["ts"], t["type"], t["h"]] for t in fc.get("tides", [])],
+        "alert": alert_row(fc.get("swell_alert")),
+        "days": [[e.get("date"), e.get("surf_max"), e.get("best_score")] for e in fc.get("daily_forecast") or []],
     }
+
+
+def alert_row(a: dict | None) -> list | None:
+    return [a.get("ts"), a.get("h_min"), a.get("h_max"), a.get("period"), a.get("direction_cardinal"),
+            a.get("score"), a.get("rating")] if a else None
 
 
 def _load(path: Path) -> dict | None:
@@ -144,7 +151,9 @@ def append_history(outdir: Path, keys: list[str], run_start: int, now: datetime)
     (outdir / HISTORY_INDEX).write_text(json.dumps({
         "files": files,
         "line": {"run": "unix time of the run", "upd": "forecast updated_ts", "b": BLOCK_COLUMNS,
-                 "best": "[today, tomorrow] as [window, score, rating]", "tides": "[ts, type, h]"},
+                 "best": "[today, tomorrow] as [window, score, rating]", "tides": "[ts, type, h]",
+                 "alert": "swell alert peak [ts, h_min, h_max, period, dir, score, rating] or null",
+                 "days": "14-day outlook [dd/mm, surf_max, best_score] (null beyond the wave horizon)"},
     }, indent=1))
     return appended
 

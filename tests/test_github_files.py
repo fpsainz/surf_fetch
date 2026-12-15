@@ -23,7 +23,7 @@ def test_workflow_shape():
     uses = [s.get("uses") for s in steps if s.get("uses")]
     assert uses[0] == "actions/checkout@v7"  # >= v6.0.3 needed for SHA-256 repos
     runs = " ".join(s.get("run", "") for s in steps)
-    assert "--provider openmeteo" in runs and "scripts/pages.py restore" in runs and "finalize" in runs
+    assert "--provider openmeteo" in runs and "--size 792x272" in runs and "scripts/pages.py restore" in runs and "finalize" in runs
     assert w["jobs"]["deploy"]["needs"] == "build"
     assert w["jobs"]["deploy"]["steps"][0]["uses"].startswith("actions/deploy-pages@")
 

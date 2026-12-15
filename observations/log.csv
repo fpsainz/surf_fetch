@@ -1,0 +1,3 @@
+obs_local,spot,size_min_m,size_max_m,score_0_10,wind_obs,tide_obs,note,source,pred_surf_min_m,pred_surf_max_m,pred_score,pred_wind
+2026-12-14T05:00-03:00,morro-do-maluf,0.3,0.6,4,terral/glassy,enchendo,"nada de mais, pranchao 9'6",video 14_12_26_Manha,0.51,0.76,4.8,Terral 1kt
+2026-12-14T12:30-03:00,morro-do-maluf,0.4,0.6,3,maral SE 6-9kt (METAR) mexido,,"estraga, crowd",video 14_12_26_Tarde,0.47,0.71,4.1,Maral 6kt

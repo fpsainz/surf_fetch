@@ -25,11 +25,17 @@ GOLDEN = FX / "render_golden.json"
 PINNED_PILLOW = "13.0.0"
 FONT = Path(render.__file__).resolve().parents[1] / "fonts" / "DejaVuSans-Bold.ttf"
 CASES = {
-    # name: (spot, size, mutate)
+    # name: (spot, size, mutate); "14d" = real 14-day fixtures (weather + outlook)
     "quebra-mar_400x300": ("quebra-mar", (400, 300), None),
     "morro-do-maluf_800x480": ("morro-do-maluf", (800, 480), None),
     "morro-do-maluf_400x300_live": ("morro-do-maluf", (400, 300), "live"),
+    "morro-do-maluf_792x272": ("morro-do-maluf", (792, 272), "14d"),
+    "quebra-mar_792x272_alert_live": ("quebra-mar", (792, 272), "14d+alert+live"),
+    "quebra-mar_792x272_no_weather": ("quebra-mar", (792, 272), None),
 }
+ALERT = {"date_label": "Sex 18/12", "days_away": 3, "ts": 1797615000, "active": False, "h_min": 1.2,
+         "h_max": 1.7, "period": 13, "direction_cardinal": "S", "score": 6.8, "rating": "BOM",
+         "confidence": "MEDIA", "summary": "Sex 18/12 • 1.2-1.7m 13s S (BOM)"}
 UPDATE = os.environ.get("UPDATE_GOLDEN") == "1"
 
 pytestmark = [
@@ -40,10 +46,13 @@ pytestmark = [
 
 
 def frame(spot, size, mutate):
-    fc = forecast(spot)
-    if mutate == "live":
+    mutate = mutate or ""
+    fc = forecast(spot, days14="14d" in mutate)
+    if "live" in mutate:
         fc["blocks"][0]["live"] = True
         fc["confidence"] = "ALTA"
+    if "alert" in mutate:
+        fc["swell_alert"] = ALERT
     return render.render(fc, *size)
 
 
@@ -69,7 +78,7 @@ def test_frame_matches_golden(name, tmp_path):
         out = tmp_path / f"actual_{name}.png"
         img.save(out)
         diff = ImageChops.difference(img.convert("L"), Image.open(png).convert("L"))
-        changed = sum(1 for p in diff.getdata() if p)
+        changed = sum(1 for p in diff.get_flattened_data() if p)
         pytest.fail(f"{name}: frame changed ({changed} pixels differ). actual: {out}, golden: {png}. "
                     "If intentional: UPDATE_GOLDEN=1 python -m pytest tests/test_render_regression.py")
 

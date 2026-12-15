@@ -108,3 +108,50 @@ def test_fetch_falls_back_to_gfswave025():
     r = OM.fetch(-23.97, -46.35, sess=sess)
     assert r["models_used"] == ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"]
     assert sess.calls[:3] == ["best_match", "ncep_gfswave016", "ncep_gfswave025"]
+
+
+# ----------------------------------------------------------- 14-day horizon
+from tests.helpers import payloads14  # noqa: E402
+
+
+def test_parse_14_days_us_only_tail():
+    r = OM.parse(*payloads14())
+    assert len(r["hours"]) == 15 * 24
+    tail = [h for h in r["hours"] if set(h["members"]) == {"us"}]
+    assert len(tail) == 123  # MFWAM stops 2026-12-23 21h at this point
+    assert all(h["swells"] for h in tail)  # US data used as is, not blended with nulls
+    assert all(set(h["members"]) == {"eu", "us"} for h in r["hours"][:200])
+    assert r["hours"][-1]["ts"] > tail[0]["ts"]
+
+
+def test_parse_weather_daily_and_hourly():
+    w = OM.parse_weather(payloads14()[1])
+    assert [d["date"] for d in w["daily"][:2]] == ["2026-12-14", "2026-12-15"] and len(w["daily"]) == 15
+    d = w["daily"][1]
+    assert d["code"] == 95  # categorical: ECMWF wins, never averaged
+    assert 25 < d["tmax"] < 34 and d["tmin"] < d["tmax"] and 0 <= d["rain"] <= 100
+    assert len(w["hourly"]) == 360 and all(v["temp"] is not None for v in w["hourly"].values())
+
+
+def test_parse_weather_tolerates_old_payload_and_single_model():
+    assert OM.parse_weather(load("om_weather")) == {"hourly": {}, "daily": []}
+    single = {"utc_offset_seconds": -10800,
+              "daily": {"time": [1797217200], "temperature_2m_max": [30.0], "temperature_2m_min": [22.0],
+                        "weather_code": [3], "precipitation_probability_max": [10]}}
+    d = OM.parse_weather(single)["daily"][0]
+    assert d["date"] == "2026-12-14" and d["tmax"] == 30.0 and d["code"] == 3 and d["wind_kt"] is None
+
+
+def test_fetch_requests_14_days_local_tz_and_daily_vars():
+    seen = []
+
+    class S(ModelSession):
+        def get(self, url, params=None, timeout=None):
+            seen.append((url, params))
+            return super().get(url, params, timeout)
+    OM.fetch(-23.97, -46.35, tz="America/Sao_Paulo", sess=S())
+    for url, p in seen:
+        assert p["forecast_days"] == 14 and p["timezone"] == "America/Sao_Paulo"
+    wp = [p for u, p in seen if u == OM.WEATHER_URL][0]
+    assert {"temperature_2m", "weather_code", "wind_speed_10m"} <= set(wp["hourly"].split(","))
+    assert set(wp["daily"].split(",")) == set(OM.DAILY_VARS)

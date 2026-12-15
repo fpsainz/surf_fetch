@@ -8,7 +8,8 @@ Examples:
   python surf_fetch.py --spot "Itamambuca"      # unknown name: Surfline search
   python surf_fetch.py --spot-id 5842041f4e65fad6a7708efa --name Quebra-Mar
   python surf_fetch.py --provider openmeteo --lat -23.97 --lon -46.33 --facing 165
-  python surf_fetch.py --render --size 800x480  # also write PNG/BMP/BIN frame
+  python surf_fetch.py --render                 # also write PNG/BMP/BIN frame (792x272)
+  python surf_fetch.py --render --size 400x300  # classic layout for other panels
 """
 from __future__ import annotations
 
@@ -88,7 +89,8 @@ def try_openmeteo(cfg: dict) -> dict:
     if cfg.get("lat") is None or cfg.get("lon") is None:
         raise ProviderError("open-meteo needs lat/lon (spots.json or --lat/--lon)")
     log.info("open-meteo: tide_datum_offset=%s", cfg["tide_datum_offset"])
-    return openmeteo.fetch(cfg["lat"], cfg["lon"], datum_offset=float(cfg["tide_datum_offset"]))
+    return openmeteo.fetch(cfg["lat"], cfg["lon"], datum_offset=float(cfg["tide_datum_offset"]),
+                           tz=cfg.get("tz") or "GMT")
 
 
 PROVIDERS = {"surfline": try_surfline, "openmeteo": try_openmeteo}
@@ -153,7 +155,8 @@ def parse_args(argv=None):
                    help="output JSON path (default output/<spot-key>/forecast.json); "
                         "frames are written next to it")
     p.add_argument("--render", action="store_true", help="also write 1-bit PNG/BMP/BIN frame")
-    p.add_argument("--size", default="400x300", help="e-ink resolution WxH (default 400x300)")
+    p.add_argument("--size", default="792x272",
+                   help="e-ink resolution WxH (default 792x272, CrowPanel 5.79\")")
     p.add_argument("--print", dest="show", action="store_true", help="pretty-print the JSON")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
@@ -167,6 +170,12 @@ def run_spot(cfg: dict, args) -> int:
     except ProviderError as e:
         log.error("%s: %s (previous %s left untouched)", cfg["name"], e, out)
         return 1
+
+    if res.get("weather") is None and cfg.get("lat") is not None and cfg.get("lon") is not None:
+        try:  # providers without weather (Surfline): the 14-day strip still gets temp/sky
+            res["weather"] = openmeteo.fetch_weather(cfg["lat"], cfg["lon"], tz=cfg.get("tz") or "GMT")
+        except ProviderError as e:
+            log.warning("weather unavailable: %s", e)
 
     now = datetime.now(timezone.utc)
     prof = quality.profile_from_cfg(cfg)
@@ -194,6 +203,9 @@ def run_spot(cfg: dict, args) -> int:
              "tide_trend": q["tide_trend"],
              "best_window_today": q["best_window_today"],
              "best_window_tomorrow": q["best_window_tomorrow"],
+             "weather_now": q["weather_now"],
+             "swell_alert": q["swell_alert"],
+             "daily_forecast": q["daily_forecast"],
              **(res.get("extra") or {})}
     if errors:
         extra["fallback"] = "; ".join(errors)[:120]

@@ -19,6 +19,7 @@ body{font-family:system-ui,sans-serif;margin:16px;background:#f4f4f2;color:#111}
 h1{font-size:20px;margin:0 0 12px}
 .grid{display:flex;flex-wrap:wrap;gap:16px}
 .card{background:#fff;border:1px solid #ccc;padding:12px;max-width:820px}
+.alert{font-size:13px;font-weight:600;margin:0 0 8px}
 .card h2{font-size:16px;margin:0 0 6px}
 .meta{font-size:13px;color:#444;margin:4px 0 8px}
 .card img{display:block;max-width:100%;height:auto;image-rendering:pixelated;border:1px solid #000}
@@ -64,11 +65,14 @@ def card(key: str, spot: dict, outdir: Path) -> str:
             f"maré {html.escape(str(fc.get('tide_source') or '-'))}"]
     if best:
         meta.append(f"melhor {html.escape(best['window'])} {html.escape(best['rating'])} {best['score']}")
+    a = fc.get("swell_alert")
+    alert = (f'<p class="alert">⚠ alerta de swell: {html.escape(a.get("summary") or "")}</p>' if a
+             else '<p class="meta">sem alerta de swell no horizonte</p>' if "swell_alert" in fc else "")
     links = " ".join(f'<a href="{key}/{f}">{f.split(".")[1].upper()}</a>'
                      for f in FILES if (d / f).exists())
     img = f'<img src="{key}/forecast.png" alt="previsão {name}">' if (d / "forecast.png").exists() else ""
     return (f'<div class="card"><h2>{name}</h2><p class="meta">{" · ".join(meta)}</p>'
-            f'{img}<p class="links">{links}</p></div>')
+            f'{alert}{img}<p class="links">{links}</p></div>')
 
 
 def main(outdir: Path = ROOT / "output", spots_file: Path = ROOT / "spots.json") -> Path:
@@ -83,8 +87,9 @@ def main(outdir: Path = ROOT / "output", spots_file: Path = ROOT / "spots.json")
 <div class="grid">
 {body}
 </div>
-<footer>Frames 1-bit gerados para o display e-ink. JSON = dados para o ESP32;
-BIN = framebuffer 1bpp (bit 1 = preto).</footer>
+<footer>Frames 1-bit 792x272 (CrowPanel 5.79") gerados para o display e-ink.
+JSON = dados para o ESP32 (schema v4: blocos, marés, clima, alerta de swell, 14 dias);
+BIN = framebuffer 1bpp, 26 928 bytes (bit 1 = preto).</footer>
 </body></html>
 """
     outdir.mkdir(parents=True, exist_ok=True)
