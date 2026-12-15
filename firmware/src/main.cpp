@@ -18,6 +18,9 @@
 //   * Pico e tela ficam na NVS (Preferences); os .bin ficam em cache na LittleFS, com o
 //     ETag e a hora da última validação na NVS. Se o cache já foi validado depois da
 //     última publicação, a troca de tela por botão nem liga o Wi-Fi.
+//   * Wi-Fi: configurado pelo celular (wifi_portal.cpp). Sem rede salva, ou segurando
+//     EXIT ao ligar/resetar, a placa abre a rede "SurfFetch-XXXX" e mostra um QR code;
+//     a página escolhe a rede da casa, testa e salva na NVS. secrets.h é opcional.
 //   * Segurança: um guarda independente põe o chip em deep sleep 45 s depois da última
 //     interação, aconteça o que acontecer (Wi-Fi, TLS ou BUSY do painel travados), e o
 //     watchdog de tarefas reinicia o chip se nem o guarda rodar. Depois de um reset por
@@ -43,14 +46,20 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Woverloaded-virtual"
 #include <Fonts/FreeSans12pt7b.h>
+#include <Fonts/FreeSans9pt7b.h>
+#include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold18pt7b.h>
 #include <GxEPD2_BW.h>
 #pragma GCC diagnostic pop
 
+#include <qrcode.h>  // gerador de QR do ESP-IDF (espressif/qrcode)
+
+#include "wifi_portal.h"
+
+// Opcional: o jeito normal é configurar o Wi-Fi pelo celular (portal). Se existir, o
+// secrets.h só serve de rede padrão enquanto nada foi salvo pelo portal.
 #if __has_include("secrets.h")
 #include "secrets.h"
-#else
-#error "Falta src/secrets.h: copie src/secrets.h.example para src/secrets.h (veja firmware/README.md)"
 #endif
 
 // ---------------------------------------------------------------- configuração
@@ -77,6 +86,7 @@ constexpr uint32_t MIN_GAP_AFTER_TIMER_S = 15 * 60;  // o RTC pode acordar algun
 constexpr uint32_t MIN_GAP_AFTER_BUTTON_S = 60;
 constexpr uint32_t INTERACTIVE_IDLE_MS = 15000;  // janela para novos cliques após um botão
 constexpr uint32_t LONG_PRESS_MS = 2000;         // clique longo: força o download
+constexpr uint32_t PORTAL_HOLD_MS = 1000;        // EXIT segurado no boot: abre o portal
 
 // Orçamento de tempo acordado. O pior caso legítimo (reconexão rápida falha + conexão
 // completa + NTP + HTTPS + refresh) fica em ~38 s, abaixo do limite rígido.
@@ -120,6 +130,8 @@ static bool wifiTried = false, wifiOk = false;
 static volatile bool ntpSynced = false;
 static volatile uint32_t awakeDeadline = 0;  // millis() em que o guarda força o sono
 static uint32_t stuckButtons = 0;            // bits de GPIO presos em LOW
+static WifiCreds creds;
+static bool hasCreds = false;
 
 // Canal/BSSID do último AP: reconectar sem varrer economiza ~1-2 s de rádio por ciclo.
 RTC_DATA_ATTR static uint8_t rtcBssid[6];
@@ -266,6 +278,18 @@ static bool crashedLastTime() {
 
 // ---------------------------------------------------------------- Wi-Fi + NTP
 
+// Rede salva pelo portal (NVS); se não houver, a do secrets.h, se ele existir.
+static bool loadCreds() {
+  if (loadWifiCreds(creds)) return true;
+#if defined(WIFI_SSID) && defined(WIFI_PASSWORD)
+  creds.ssid = WIFI_SSID;
+  creds.pass = WIFI_PASSWORD;
+  return creds.ssid.length() > 0;
+#else
+  return false;
+#endif
+}
+
 static bool waitWifi(uint32_t timeoutMs) {
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < timeoutMs) delay(50);
@@ -275,13 +299,14 @@ static bool waitWifi(uint32_t timeoutMs) {
 // retry: tenta de novo mesmo se já falhou neste ciclo (clique longo).
 static bool ensureWifi(bool retry = false) {
   if (wifiOk && WiFi.status() == WL_CONNECTED) return true;
+  if (!hasCreds) return false;
   if (wifiTried && !retry) return false;
   wifiTried = true;
   uint32_t t0 = millis();
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   if (rtcChannel > 0) {
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD, rtcChannel, rtcBssid, true);
+    WiFi.begin(creds.ssid.c_str(), creds.pass.c_str(), rtcChannel, rtcBssid, true);
     wifiOk = waitWifi(WIFI_FAST_TIMEOUT_MS);
     if (!wifiOk) {
       WiFi.disconnect();
@@ -289,7 +314,7 @@ static bool ensureWifi(bool retry = false) {
     }
   }
   if (!wifiOk) {
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    WiFi.begin(creds.ssid.c_str(), creds.pass.c_str());
     wifiOk = waitWifi(WIFI_TIMEOUT_MS);
   }
   if (!wifiOk) {
@@ -454,7 +479,9 @@ static void drawFrame() {
   LOG("Display: refresh em %lu ms\n", millis() - t0);
 }
 
-static void drawMessage(const char *title, const char *detail) {
+static const char *WIFI_HINT = "Para configurar o Wi-Fi: segure EXIT e aperte RESET.";
+
+static void drawMessage(const char *title, const char *detail, const char *hint = nullptr) {
   displayOn();
   display.setFullWindow();
   display.fillScreen(GxEPD_WHITE);
@@ -467,6 +494,63 @@ static void drawMessage(const char *title, const char *detail) {
   display.print(detail);
   display.setCursor(24, 180);
   display.printf("%s / %s", SPOTS[spotIdx], SCREENS[screenIdx]);
+  if (hint) {
+    display.setFont(&FreeSans9pt7b);
+    display.setCursor(24, 240);
+    display.print(hint);
+  }
+  display.display(false);
+}
+
+// QR do padrão "WIFI:" (a câmera do iPhone e do Android entra na rede direto), à esquerda.
+static void drawQr(esp_qrcode_handle_t qr) {
+  const int box = 248;
+  int n = esp_qrcode_get_size(qr);
+  int scale = box / (n + 2);  // 1 módulo de margem branca de cada lado, no mínimo
+  int side = scale * n;
+  int x0 = 12 + (box - side) / 2, y0 = (H - side) / 2;
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+      if (esp_qrcode_get_module(qr, x, y))
+        display.fillRect(x0 + x * scale, y0 + y * scale, scale, scale, GxEPD_BLACK);
+}
+
+static void drawWifiSetup(const char *apSsid, const char *apPass) {
+  displayOn();
+  display.setFullWindow();
+  display.fillScreen(GxEPD_WHITE);
+  display.setTextColor(GxEPD_BLACK);
+
+  String payload = String("WIFI:T:WPA;S:") + apSsid + ";P:" + apPass + ";;";
+  esp_qrcode_config_t cfg = {};
+  cfg.display_func = drawQr;
+  cfg.max_qrcode_version = 10;
+  cfg.qrcode_ecc_level = ESP_QRCODE_ECC_MED;
+  cfg.user_data = nullptr;
+  if (esp_qrcode_generate(&cfg, payload.c_str()) != ESP_OK) LOG("QR: falhou\n");
+
+  const int x = 284;
+  display.setFont(&FreeSansBold18pt7b);
+  display.setCursor(x, 42);
+  display.print("Configurar o Wi-Fi");
+  display.setFont(&FreeSans12pt7b);
+  display.setCursor(x, 84);
+  display.print("1. Leia o QR com a camera do celular");
+  display.setCursor(x, 112);
+  display.print("ou entre na rede:");
+  display.setFont(&FreeSansBold12pt7b);
+  display.setCursor(x + 16, 142);
+  display.print(apSsid);
+  display.setCursor(x + 16, 170);
+  display.printf("senha: %s", apPass);
+  display.setFont(&FreeSans12pt7b);
+  display.setCursor(x, 206);
+  display.print("2. A pagina abre sozinha. Se nao,");
+  display.setCursor(x, 234);
+  display.print("acesse http://192.168.4.1");
+  display.setFont(&FreeSans9pt7b);
+  display.setCursor(x, 262);
+  display.print("Qualquer botao cancela. Fecha em 5 min sem uso.");
   display.display(false);
 }
 
@@ -498,7 +582,9 @@ static void forceRefresh() {
     }
   }
   // Falhou: avisa por 3 s e volta para a última cópia boa, se houver.
-  drawMessage("Falha ao atualizar", wifiOk ? "O servidor nao respondeu." : "Sem Wi-Fi.");
+  if (!hasCreds) drawMessage("Falha ao atualizar", "Wi-Fi nao configurado.", WIFI_HINT);
+  else drawMessage("Falha ao atualizar", wifiOk ? "O servidor nao respondeu." : "Sem Wi-Fi.",
+                   wifiOk ? nullptr : WIFI_HINT);
   delay(3000);
   if (readCache(id)) {
     drawFrame();
@@ -543,8 +629,12 @@ static void showCurrent(ShowMode mode, bool force) {
   int shownId = prefs.getInt("shown", -1);
   if (!have) {
     if (force || shownId != id) {
-      drawMessage(wifiOk ? "Falha ao baixar a tela" : "Sem Wi-Fi",
-                  "Nenhuma copia em cache. Nova tentativa no proximo ciclo.");
+      if (!hasCreds)
+        drawMessage("Wi-Fi nao configurado", "Sem rede salva e sem copia em cache.", WIFI_HINT);
+      else
+        drawMessage(wifiOk ? "Falha ao baixar a tela" : "Sem Wi-Fi",
+                    "Nenhuma copia em cache. Nova tentativa no proximo ciclo.",
+                    wifiOk ? nullptr : WIFI_HINT);
       prefs.putInt("shown", -1);
     }
     return;
@@ -644,7 +734,7 @@ static int buttonFromWakeMask(uint64_t mask) {
   return -1;
 }
 
-static void goToSleep(bool afterTimer) {
+[[noreturn]] static void goToSleep(bool afterTimer) {
   wifiOff();
   displayOff();
   waitRelease(2000);
@@ -652,6 +742,42 @@ static void goToSleep(bool afterTimer) {
   LOG("Dormindo %lu s%s\n", (unsigned long)sleepS, timeValid() ? "" : " (relogio invalido)");
   Serial.flush();
   enterDeepSleep(sleepS);
+}
+
+// ---------------------------------------------------------------- portal Wi-Fi
+
+static bool portalTick() {
+  touchDeadline();
+  return pollButton() < 0;  // qualquer clique cancela
+}
+
+// Abre o portal. Salvou: reinicia e já mostra a previsão com a rede nova. Cancelou ou
+// ninguém usou: volta para a tela atual e dorme.
+[[noreturn]] static void runPortal() {
+  LOG("Abrindo o portal de configuracao do Wi-Fi\n");
+  waitRelease(3000);  // quem segurou EXIT para entrar não cancela na hora
+  PortalResult r = runWifiPortal({drawWifiSetup, portalTick}, hasCreds ? creds.ssid : String());
+  wifiTried = wifiOk = false;
+  if (r == PORTAL_SAVED) {
+    rtcChannel = 0;  // o canal/BSSID guardado era da rede antiga
+    prefs.putInt("shown", -1);
+    displayOff();
+    Serial.flush();
+    ESP.restart();
+  }
+  hasCreds = loadCreds();
+  touchDeadline();
+  showCurrent(USE_FRESH_CACHE, true);  // tira as instruções da tela
+  goToSleep(false);
+}
+
+// O botão está em LOW desde o boot e continua até `ms` (millis desde o boot)?
+static bool heldSinceBoot(int pin, uint32_t ms) {
+  while (digitalRead(pin) == LOW) {
+    if (millis() >= ms) return true;
+    delay(10);
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------- setup / loop
@@ -681,7 +807,9 @@ void setup() {
   prefs.begin("surf", false);
   spotIdx = prefs.getUChar("spot", 0) % N_SPOTS;
   screenIdx = prefs.getUChar("screen", 0) % N_SCREENS;
-  LOG("\nAcordou: causa %d, %s / %s\n", (int)cause, SPOTS[spotIdx], SCREENS[screenIdx]);
+  hasCreds = loadCreds();
+  LOG("\nAcordou: causa %d, %s / %s, Wi-Fi %s\n", (int)cause, SPOTS[spotIdx],
+      SCREENS[screenIdx], hasCreds ? creds.ssid.c_str() : "(nao configurado)");
 
   switch (cause) {
     case ESP_SLEEP_WAKEUP_TIMER:
@@ -690,6 +818,7 @@ void setup() {
       break;
 
     case ESP_SLEEP_WAKEUP_EXT1: {
+      if (!hasCreds) runPortal();  // sem rede: qualquer botão abre a configuração
       // O botão está apertado desde o boot (millis() == 0): o clique longo conta daí.
       int pin = buttonFromWakeMask(wakeMask);
       if (pin >= 0) handleAction(readAction(pin, 0));
@@ -701,6 +830,7 @@ void setup() {
     }
 
     default:  // ligou, reset ou upload: mostra a tela atual e aceita cliques
+      if (!hasCreds || heldSinceBoot(PIN_EXIT, PORTAL_HOLD_MS)) runPortal();
       showCurrent(REVALIDATE, true);
       touchDeadline();
       interactiveWindow();

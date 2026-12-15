@@ -3,17 +3,40 @@
 Mostra no e-paper as telas que a GitHub Action publica no Pages:
 `https://fpsainz.github.io/surf_fetch/<pico>/<tela>`, framebuffers 1bpp de 26 928 bytes.
 
-## 1. Wi-Fi
+## 1. Wi-Fi: configurado pelo celular
 
-As credenciais ficam em `src/secrets.h`, que está no `.gitignore` e nunca vai para o git:
+A rede da casa **não fica no código nem no repositório**: ela é escolhida numa página
+servida pela própria placa e salva só na memória dela (NVS).
+
+1. Ligue a placa sem rede salva (primeira vez) ou, para trocar de rede, **segure EXIT e
+   aperte RESET**, mantendo o EXIT por 1 s.
+2. O e-paper mostra um **QR code**, o nome da rede da placa (`SurfFetch-XXXX`) e uma
+   senha aleatória, nova a cada vez.
+3. Leia o QR com a câmera do celular (ou entre na rede à mão). A página de configuração
+   abre sozinha. Se não abrir, acesse `http://192.168.4.1`.
+4. Escolha a rede da casa na lista (ou digite o nome, se for oculta), digite a senha e
+   toque em **Salvar e testar**.
+5. A placa testa a conexão. **Só salva se conectar.** Se der certo, ela reinicia e mostra a
+   previsão. Se falhar, a página explica o motivo (rede não encontrada, senha recusada,
+   tempo esgotado) e deixa tentar de novo.
+
+- O painel só enxerga redes de **2,4 GHz**.
+- Qualquer botão cancela a configuração. Sem uso por 5 min, a rede da placa desliga e o
+  painel volta a dormir.
+- Sem rede salva, um timer não abre o portal sozinho (gastaria bateria a cada hora): a
+  tela avisa "Wi-Fi nao configurado", e qualquer botão abre a configuração.
+
+### Opcional: `secrets.h`
+
+Para desenvolvimento, dá para gravar uma rede padrão junto com o firmware. Ela só vale
+enquanto nada foi salvo pelo portal. O arquivo está no `.gitignore`:
 
 ```bash
 cd firmware
-cp src/secrets.h.example src/secrets.h
-# edite src/secrets.h: WIFI_SSID e WIFI_PASSWORD
+cp src/secrets.h.example src/secrets.h   # edite WIFI_SSID e WIFI_PASSWORD
 ```
 
-Sem esse arquivo, o build para com uma mensagem dizendo o que fazer.
+O build funciona com ou sem esse arquivo.
 
 ## 2. Build e upload (PlatformIO)
 
@@ -42,6 +65,7 @@ ou o upload pode ser feito pelo PlatformIO do Windows.
 | Rotativo para baixo | próxima tela (`forecast` → `forecast_14d` → `weather`) |
 | Clique curto no rotativo / EXIT | troca o pico (`quebra-mar` ↔ `morro-do-maluf`) |
 | **Clique longo (segure ~2 s)** no rotativo / EXIT | **força a atualização** da tela atual |
+| **Segurar EXIT e apertar RESET** | abre a configuração do Wi-Fi |
 
 O pico e a tela escolhidos ficam salvos na NVS e sobrevivem a reset e falta de energia.
 Depois de um clique, o painel fica acordado por 15 s esperando novos cliques e volta a
