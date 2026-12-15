@@ -24,6 +24,12 @@ def test_workflow_shape():
     assert uses[0] == "actions/checkout@v7"  # >= v6.0.3 needed for SHA-256 repos
     runs = " ".join(s.get("run", "") for s in steps)
     assert "--provider openmeteo" in runs and "--size 792x272" in runs and "scripts/pages.py restore" in runs and "finalize" in runs
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    chromium = next(i for i, s in enumerate(steps) if "playwright install" in s.get("run", ""))
+    assert chromium < names.index("Tests (offline)")  # the HTML-engine tests need the browser
+    cache = next(s for s in steps if s.get("uses", "").startswith("actions/cache@"))
+    assert cache["with"]["path"] == "~/.cache/ms-playwright" and "playwright.outputs.version" in cache["with"]["key"]
+    assert "templates/**" in on["push"]["paths"] and "fonts/**" in on["push"]["paths"]
     assert w["jobs"]["deploy"]["needs"] == "build"
     assert w["jobs"]["deploy"]["steps"][0]["uses"].startswith("actions/deploy-pages@")
 

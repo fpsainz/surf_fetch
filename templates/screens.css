@@ -1,0 +1,88 @@
+/* Numbers: Inter with tabular figures (tnum). JetBrains Mono only on the sunrise/sunset
+   clock (15 px): its zero has an inner dot that reads as "8" in 1-bit at label sizes.
+   The 3 panoramic screens of the CrowPanel 5.79" (792x272, 1-bit).
+   Pure black on white only: the screenshot is thresholded, so greys would flip to
+   either colour. 25% tones come from the SVG pattern (1 black pixel per 2x2 cell). */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 792px; height: 272px; overflow: hidden; background: #fff; color: #000; }
+body { position: relative; font-family: "Inter"; line-height: 1.15; }
+/* tabular figures only where numbers line up: in Inter, tnum also widens the hyphen */
+.num, .hero, .pill, .sub, .temp, .minmax, .day, .cell .v, .best .head { font-variant-numeric: tabular-nums; }
+.mono { font-family: "JetBrains Mono"; }
+.fit { white-space: nowrap; overflow: hidden; }
+.layer { position: absolute; left: 0; top: 0; overflow: visible; }
+svg text { font-family: "Inter"; font-weight: 700; font-variant-numeric: tabular-nums; }
+svg .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.crisp { shape-rendering: crispEdges; }
+
+/* ---------- shared ---------- */
+.name { font-weight: 700; font-size: 24px; line-height: 27px; letter-spacing: -0.01em; }
+.sub { font-weight: 600; font-size: 11px; line-height: 14px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.kicker { font-weight: 700; font-size: 10px; letter-spacing: 0.08em; }
+.pill { background: #000; color: #fff; border-radius: 999px; font-weight: 700; white-space: nowrap; }
+.tag { background: #000; color: #fff; font-size: 9px; font-weight: 700; padding: 1px 3px; letter-spacing: 0.05em; }
+.legend { position: absolute; display: flex; gap: 12px; align-items: center; font-weight: 600; font-size: 10px; }
+.legend span { display: flex; align-items: center; gap: 4px; }
+.alert { position: absolute; display: flex; align-items: center; justify-content: center; gap: 8px;
+         background: #000; color: #fff; font-weight: 700; white-space: nowrap; }
+
+/* ---------- 1. surf today & 24 h ---------- */
+.today .left { position: absolute; left: 0; top: 0; width: 360px; height: 272px; padding: 6px 0 10px 12px;
+               display: flex; flex-direction: column; }
+.today .left .name { width: 340px; }
+.today .kicker { margin-top: 9px; }
+.today .now { display: flex; align-items: center; justify-content: space-between; width: 340px; margin-top: 1px; }
+.today .hero { font-weight: 700; font-size: 56px; line-height: 58px; letter-spacing: -0.02em; width: 228px; }
+.today .hero small { font-size: 30px; letter-spacing: 0; margin-left: 2px; }
+.today .seal { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 106px; }
+.today .seal .pill { font-size: 14px; padding: 4px 12px; }
+.today .swell { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-weight: 700; white-space: nowrap; }
+.today .swell .dir { font-size: 22px; }
+.today .swell .wind { font-size: 18px; margin-left: 10px; }
+.today .detail { font-weight: 600; font-size: 12px; margin-top: 9px; width: 340px; }
+.best { margin-top: auto; height: 58px; width: 340px; border: 2px solid #000; border-radius: 10px;
+        padding: 0 12px; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.best.good { background: #000; color: #fff; }
+.best .head { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 19px; }
+.best .head span { flex: 1; min-width: 0; }
+.best .why { font-weight: 600; font-size: 11px; }
+.best .none { font-weight: 700; font-size: 15px; text-align: center; letter-spacing: 0.04em; }
+.today .right { position: absolute; left: 368px; top: 0; width: 424px; height: 272px; }
+.today .alert { left: 0; right: 8px; top: 7px; height: 26px; border-radius: 13px; font-size: 13px; padding: 0 10px; }
+.today .legend { right: 12px; }
+
+/* ---------- 2. surf 14 days ---------- */
+.d14 .hdr { position: absolute; left: 12px; top: 6px; width: 440px; }
+.d14 .legend { right: 12px; top: 11px; }
+.d14 .alert { left: 8px; right: 8px; top: 46px; height: 24px; border-radius: 12px; font-size: 14px; }
+
+/* ---------- 3. weather, 3 columns ---------- */
+.wx .rule { position: absolute; top: 10px; height: 252px; width: 1px; background: #000; }
+.wx h2 { position: absolute; top: 10px; font-weight: 700; font-size: 10px; letter-spacing: 0.06em; white-space: nowrap; }
+.wx h2 small { font-weight: 600; font-size: 9px; letter-spacing: 0.02em; margin-left: 6px; }
+.wx .c1 { position: absolute; left: 0; top: 0; width: 262px; height: 272px; padding: 7px 10px 0 12px; }
+.wx .c1 .name { font-size: 20px; line-height: 23px; width: 240px; }
+.wx .c1 .sub { font-size: 10px; }
+.wx .nowrow { display: flex; align-items: center; gap: 10px; margin-top: 8px; height: 82px; }
+.wx .nowrow .txt { display: flex; flex-direction: column; min-width: 0; }
+.wx .temp { font-weight: 700; font-size: 46px; line-height: 46px; letter-spacing: -0.03em; }
+.wx .desc { font-weight: 700; font-size: 12px; margin-top: 4px; width: 172px; }
+.wx .minmax { font-weight: 600; font-size: 12px; margin-top: 2px; }
+.wx hr { border: 0; border-top: 1px solid #000; margin: 6px 0 0; width: 240px; }
+.wx .grid { display: grid; grid-template-columns: 112px 128px; grid-auto-rows: 58px; margin-top: 6px; }
+.wx .cell .k { font-weight: 700; font-size: 9px; letter-spacing: 0.03em; }
+.wx .cell .v { font-weight: 700; font-size: 18px; margin-top: 7px; white-space: nowrap; display: flex; align-items: center; gap: 4px; }
+.wx .cell .v.sun { font-family: "JetBrains Mono"; font-size: 15px; gap: 3px; }
+.wx .cell .v svg, .today .swell svg, .best svg, .alert svg { flex: none; }
+.wx .cell .v.sun svg + b { margin-right: 6px; }
+.wx .c3 { position: absolute; left: 531px; top: 0; width: 261px; height: 272px; }
+.wx .days { position: absolute; left: 10px; right: 8px; top: 30px; }
+.wx .day { height: 33px; display: flex; align-items: center; }
+.wx .day .dn { width: 50px; font-weight: 700; font-size: 12px; }
+.wx .day .ic { width: 22px; display: flex; }
+.wx .day .tmin { width: 30px; text-align: right; margin-right: 6px; font-weight: 600; font-size: 12px; }
+.wx .day .bar { flex: 1; height: 10px; border: 1px solid #000; border-radius: 5px; position: relative; }
+.wx .day .bar b { position: absolute; top: -1px; bottom: -1px; background: #000; border-radius: 5px; }
+.wx .day .tmax { width: 32px; margin-left: 6px; font-weight: 700; font-size: 12px; }
+.wx .day .rain { width: 36px; text-align: right; font-weight: 700; font-size: 12px; }
+.wx .none { position: absolute; font-weight: 700; font-size: 12px; text-align: center; letter-spacing: 0.04em; }

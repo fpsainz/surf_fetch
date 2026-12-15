@@ -24,14 +24,17 @@ GitHub Actions (1h de dia / 3h de madrugada)
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m playwright install --only-shell chromium   # motor HTML das telas 792x272
 
 .venv/bin/python surf_fetch.py --all --render -v     # todos os picos do spots.json
 .venv/bin/python surf_fetch.py --spot morro-do-maluf --render -v
 .venv/bin/python surf_fetch.py --spot "Itamambuca"   # nome fora do spots.json: busca no Surfline
 .venv/bin/python surf_fetch.py --spot-id <24-chars>  # ID direto (reaproveita a config se o ID estiver no spots.json)
 .venv/bin/python surf_fetch.py --provider openmeteo  # força o fallback
-.venv/bin/python surf_fetch.py --render                 # também gera PNG/BMP/BIN (792x272)
-.venv/bin/python surf_fetch.py --render --size 400x300   # layout clássico para outros painéis
+.venv/bin/python surf_fetch.py --render                 # também gera PNG/BMP/BIN (792x272, motor HTML)
+.venv/bin/python surf_fetch.py --render --save-html     # ...e o .html de cada tela, para ajustar o CSS
+.venv/bin/python surf_fetch.py --render --engine pillow # 792x272 desenhado pelo Pillow (sem navegador)
+.venv/bin/python surf_fetch.py --render --size 400x300   # layout clássico para outros painéis (Pillow)
 
 .venv/bin/python -m pytest -q                        # testes (offline, usam fixtures)
 ```
@@ -44,6 +47,13 @@ confira as imagens `tests/fixtures/golden_*.png` antes de commitar:
 
 ```bash
 UPDATE_GOLDEN=1 .venv/bin/python -m pytest -q tests/test_render_regression.py
+```
+
+O motor HTML tem golden próprio, com tolerância de 0,5% dos pixels, porque o
+antialiasing do texto pode variar um pouco entre máquinas:
+
+```bash
+UPDATE_GOLDEN=1 .venv/bin/python -m pytest -q tests/test_render_html.py   # tests/fixtures/html/*.png
 ```
 
 Cada pico grava em `output/<chave>/` (`forecast.json`, `.png`, `.bmp`, `.bin`).
@@ -371,6 +381,39 @@ resoluções.
 - O `forecast.json` continua útil para saber se o dado está velho (`updated_ts`), para
   desenhar um overlay de "dados atrasados" ou para um modo de layout no firmware.
 
+### Dois motores: HTML/SVG (padrão em 792x272) e Pillow
+
+As 3 telas panorâmicas são **páginas HTML + CSS + SVG** fotografadas por um Chromium
+headless (Playwright), no padrão de displays e-ink comerciais como o TRMNL
+(`surf/render_html.py` + `templates/`):
+
+- **Templates:** `templates/base.html` (fontes e script de ajuste) e
+  `templates/screens.css` (todo o visual). Os gráficos SVG são gerados em Python puro, a
+  partir do `forecast.json`, sem Jinja2.
+- **Fontes locais**, em `fonts/` com licença SIL OFL:
+  - **Inter** Regular, SemiBold e Bold (woff2 *hinted*), com algarismos tabulares
+    (`tnum`) nos números;
+  - **JetBrains Mono** Medium e Bold, usada no relógio do nascer e pôr do sol. O zero
+    dela tem um ponto no meio que, em 1-bit, vira "8" nos tamanhos dos rótulos (9–12 px),
+    por isso os números dos gráficos usam Inter `tnum`, igualmente alinhados.
+  - A página carrega de um host virtual (`http://surf.local/`) respondido pelo próprio
+    Playwright. As fontes vêm de `fonts/` e qualquer outra requisição é bloqueada, então
+    o render é 100% offline.
+- **Um único Chromium por execução:** viewport 792x272, `device_scale_factor=1`, um
+  contexto reaproveitado para todos os picos e telas (≈0,3 s por tela).
+- **1-bit determinístico:** o screenshot passa por um limiar fixo (`THRESHOLD = 150`),
+  sem dithering. Os `<pattern>` SVG de 25% (1 pixel preto por célula 2x2) chegam exatos
+  ao `.bin`, e o texto fica nítido. Os rótulos dos gráficos (ondas, picos e vales de maré,
+  "agora") escolhem a posição livre de colisões, com larguras medidas na própria fonte
+  (Pillow + raqm, com `tnum`).
+- **Ajuste fino do CSS:** `--save-html` grava `forecast.html`, `forecast_14d.html` e
+  `weather.html` ao lado dos `.bin`. Abra no navegador, ajuste
+  `templates/screens.css` e rode de novo.
+- **Fallback:** `--engine pillow` desenha as 3 telas com o Pillow (o motor antigo,
+  intacto). Se o Chromium ou o Playwright falharem numa execução, o CLI registra um
+  aviso e cai sozinho no Pillow, para nunca deixar de publicar. Os tamanhos clássicos
+  (`400x300`, `800x480`) usam sempre o Pillow.
+
 Há dois layouts, escolhidos pela proporção do frame:
 - **panorâmico**, para largura/altura ≥ 2.6 (o padrão 792x272): gera **três telas**,
   `forecast.*` (surf hoje), `forecast_14d.*` (surf 14 dias) e `weather.*` (tempo);
@@ -397,10 +440,12 @@ não mostra onda nem maré.
      estrelas, a seta com direção e período (`SE 7s`) e o vento relativo em negrito
      (`3kt LATERAL`) com `LIVE` quando vem do METAR;
    - uma linha com energia, maré e rajada;
-   - o box preto do **melhor horário**.
+   - o box do **melhor horário**: **fundo preto** só quando a nota é ≥ 6.0 (BOM);
+     abaixo disso, fundo branco com borda preta de 2 px.
 3. **Coluna direita: um único gráfico integrado** com um eixo de tempo (`00h … 21h`, um
    rótulo por bloco de 3 h, pílula preta nos blocos da melhor janela) e uma escala em
-   metros comum a ondas e maré. Sem alerta, o gráfico sobe e usa a altura toda.
+   metros comum a ondas e maré, com guias horizontais pontilhadas em `0.5m` e `1.0m`.
+   Sem alerta, o gráfico sobe e usa a altura toda.
    - **Ondas:** linha sólida grossa (3 px) pelo `next24.h`, com um círculo a cada 3 h:
      **cheio** se a nota for ≥ 6.0, **vazado** abaixo disso. A altura fica sobre cada
      ponto, com halo branco.
@@ -424,8 +469,8 @@ não mostra onda nem maré.
      (`30°`) em cada ponto.
    - **Embaixo do eixo, por dia:** seta vetorial da direção do swell (do `swell_card`),
      direção e período (`S 9s`) e a data (`Seg 14`).
-   - **Eixo Y:** marcas de 0.5 m; a margem esquerda de 50 px garante que `1.0m`/`0.5m`
-     não sejam cortados.
+   - **Eixo Y:** guias pontilhadas a cada 0.5 m; a margem esquerda de 50 px garante que
+     `1.0m`/`0.5m` não sejam cortados.
 
 **Tela 3: Tempo (`weather.bin`), 792x272**, só meteorologia local, em **3 colunas**
 separadas por linhas finas:
@@ -512,8 +557,11 @@ Se o checkout voltar a falhar, a alternativa é trocar o passo por um
   ~550 min/mês, dentro dos 2 000 do plano grátis.
 
 ### O que o job faz
-1. Instala as dependências fixadas e roda os testes offline, incluindo a regressão
-   visual. Se algum teste falhar, nada é publicado.
+1. Instala as dependências fixadas, o **Chromium headless** do Playwright e roda os
+   testes offline, incluindo a regressão visual dos dois motores. Se algum teste falhar,
+   nada é publicado.
+   - O navegador (`--only-shell`, ~110 MB) fica em cache no `actions/cache` (chave =
+     versão do Playwright), e só as bibliotecas de sistema vêm do apt a cada execução.
 2. **`python scripts/pages.py restore`** baixa do Pages publicado os arquivos de cada
    pico, o `status.json`, o `history/index.json` e todos os meses de histórico listados.
    Como o deploy via artifact substitui o site inteiro, é isso que permite que um pico
@@ -638,11 +686,13 @@ surf/quality.py      motor de qualidade: altura efetiva, energia, limpeza, nota,
 surf/tides.py        maré harmônica de Santos (Torre Grande/FEMAR) + barômetro inverso
 surf/metar.py        vento real SBST com trava de frescor
 surf/sun.py          nascer/pôr do sol por lat/lon (janela diurna dos melhores horários)
-surf/render.py       telas 1-bit PNG/BMP/BIN (Pillow): surf hoje, surf 14 dias e tempo em 792x272;
-                     clássico nos demais tamanhos
+surf/render.py       telas 1-bit PNG/BMP/BIN (Pillow): layout clássico e fallback das telas 792x272;
+                     to_bin/save_all comuns aos dois motores
+surf/render_html.py  telas 792x272 em HTML/CSS/SVG via Playwright (Chromium headless), limiar 1-bit
+templates/           base.html + screens.css das 3 telas panorâmicas
 scripts/build_index.py  index.html de visualização para o Pages (com linha de status)
 scripts/pages.py     restore do site anterior + histórico JSONL + status.json
-fonts/               DejaVu Sans embarcada (frame idêntico em qualquer máquina)
+fonts/               DejaVu Sans (Pillow), Inter e JetBrains Mono (HTML), com licenças
 .github/workflows/update_forecast.yml  coleta agendada + deploy no GitHub Pages
 .github/ISSUE_TEMPLATE/surf_log.yml     formulário de observação na água (calibração)
 tests/               pytest (fixtures reais Open-Meteo de 3 e 14 dias, METAR, sintéticas Surfline, tábua DHN,

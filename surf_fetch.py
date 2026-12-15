@@ -8,12 +8,15 @@ Examples:
   python surf_fetch.py --spot "Itamambuca"      # unknown name: Surfline search
   python surf_fetch.py --spot-id 5842041f4e65fad6a7708efa --name Quebra-Mar
   python surf_fetch.py --provider openmeteo --lat -23.97 --lon -46.33 --facing 165
-  python surf_fetch.py --render                 # also write PNG/BMP/BIN frame (792x272)
-  python surf_fetch.py --render --size 400x300  # classic layout for other panels
+  python surf_fetch.py --render                 # also write PNG/BMP/BIN frames (792x272, HTML engine)
+  python surf_fetch.py --render --save-html     # ...plus the HTML of each screen, to tweak the CSS
+  python surf_fetch.py --render --engine pillow # 792x272 drawn by Pillow (no browser)
+  python surf_fetch.py --render --size 400x300  # classic layout for other panels (Pillow)
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -157,12 +160,32 @@ def parse_args(argv=None):
     p.add_argument("--render", action="store_true", help="also write 1-bit PNG/BMP/BIN frame")
     p.add_argument("--size", default="792x272",
                    help="e-ink resolution WxH (default 792x272, CrowPanel 5.79\")")
+    p.add_argument("--engine", choices=["html", "pillow"], default="html",
+                   help="792x272 screens: html = HTML/CSS/SVG in headless Chromium (Playwright), "
+                        "pillow = drawn with Pillow; other sizes always use Pillow. "
+                        "If Chromium fails, falls back to pillow")
+    p.add_argument("--save-html", action="store_true",
+                   help="also write <screen>.html next to the frames (792x272; open in a browser)")
     p.add_argument("--print", dest="show", action="store_true", help="pretty-print the JSON")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
 
 
-def run_spot(cfg: dict, args) -> int:
+def render_frames(fc: dict, w: int, h: int, html=None) -> dict:
+    """{stem: 1-bit image}. 792x272 with an HtmlRenderer: the HTML engine; Pillow for
+    every other size, for --engine pillow, and as the fallback if Chromium fails."""
+    from surf import render, render_html
+    if html is not None and (w, h) == render_html.SIZE and not html.error:
+        try:
+            return render_html.frames(fc, html)
+        except Exception as e:  # noqa: BLE001 - never lose a run to the browser
+            html.error = f"{type(e).__name__}: {e}"
+            html.close()
+            log.warning("html renderer failed, using pillow from now on: %s", html.error)
+    return render.frames(fc, w, h)
+
+
+def run_spot(cfg: dict, args, html=None) -> int:
     out = args.out or ROOT / "output" / cfg["key"] / "forecast.json"
     log.info("=== %s (%s) ===", cfg["name"], cfg["key"])
     try:
@@ -224,8 +247,12 @@ def run_spot(cfg: dict, args) -> int:
     if args.render:
         from surf import render
         w, h = (int(v) for v in args.size.lower().split("x"))
-        for stem, img in render.frames(fc, w, h).items():  # wide: forecast + forecast_14d
+        for stem, img in render_frames(fc, w, h, html).items():  # wide: 3 screens
             for p in render.save_all(img, out.parent, stem):
+                print(f"wrote {p} ({p.stat().st_size} bytes)", file=sys.stderr)
+        if args.save_html and (w, h) == (792, 272):
+            from surf import render_html
+            for p in render_html.save_html(fc, out.parent):
                 print(f"wrote {p} ({p.stat().st_size} bytes)", file=sys.stderr)
     if args.show:
         print(json.dumps(fc, ensure_ascii=False, indent=2))
@@ -243,8 +270,13 @@ def main(argv=None) -> int:
         cfgs = [resolve_spot(args, spots, key) for key in spots]
     else:
         cfgs = [resolve_spot(args, spots)]
-    # exit 1 if any spot failed (its previous files are kept)
-    return max(run_spot(cfg, args) for cfg in cfgs)
+    with contextlib.ExitStack() as stack:
+        html = None
+        if args.render and args.engine == "html":
+            from surf import render_html
+            html = stack.enter_context(render_html.HtmlRenderer())  # one Chromium for every spot
+        # exit 1 if any spot failed (its previous files are kept)
+        return max([run_spot(cfg, args, html) for cfg in cfgs])
 
 
 if __name__ == "__main__":

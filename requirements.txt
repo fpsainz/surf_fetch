@@ -3,5 +3,6 @@
 # refresh the golden hash: UPDATE_GOLDEN=1 python -m pytest tests/test_render_regression.py
 requests==2.34.2
 Pillow==13.0.0   # only needed for --render
+playwright==1.66.0  # --render 792x272 (HTML engine): headless Chromium, `python -m playwright install chromium`
 pytest==9.2.0    # dev/tests
 PyYAML==6.0.5     # dev: tests validate the workflow / issue form

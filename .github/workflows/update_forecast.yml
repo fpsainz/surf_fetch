@@ -15,6 +15,8 @@ on:
       - "spots.json"
       - "requirements.txt"
       - "scripts/**"
+      - "templates/**"
+      - "fonts/**"
       - ".github/workflows/update_forecast.yml"
 
 permissions:
@@ -43,6 +45,26 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      # Headless Chromium for the HTML engine of the 792x272 screens. The browser
+      # (~110 MB) is cached per Playwright version; system libraries come from apt.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+
+      - name: Install Chromium (headless shell) and its system libraries
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: python -m playwright install --with-deps --only-shell chromium
+
+      - name: Chromium system libraries (browser restored from cache)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: python -m playwright install-deps chromium
+
       - name: Tests (offline)
         run: python -m pytest -q
 
@@ -58,7 +80,7 @@ jobs:
       - name: Record run start
         run: echo "RUN_START=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Fetch forecasts (Open-Meteo, 14 days; 792x272 frame for the CrowPanel 5.79")
+      - name: Fetch forecasts (Open-Meteo, 14 days; 792x272 frames for the CrowPanel 5.79", HTML engine)
         id: fetch
         continue-on-error: true   # a failed spot keeps its restored files; see status.json
         run: python surf_fetch.py --all --provider openmeteo --render --size 792x272 -v
