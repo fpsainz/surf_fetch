@@ -36,11 +36,11 @@ def om_result(datum_offset=0.8, days14=False):
             "models_used": ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"], "extra": {}}
 
 
-def forecast(spot="quebra-mar", live=None, days14=False):
+def forecast(spot="quebra-mar", live=None, days14=False, now=None):
     """Same assembly as surf_fetch.run_spot. days14: real 14-day fixtures at NOW14
     with the harmonic tide; default: the 3-day fixtures (no weather) at NOW."""
     cfg = SPOTS[spot]
-    now = NOW14 if days14 else NOW
+    now = now or (NOW14 if days14 else NOW)
     res = om_result(cfg["tide_datum_offset"], days14)
     if days14:
         import surf_fetch

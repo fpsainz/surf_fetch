@@ -320,8 +320,10 @@ def _mean(xs):
 
 def blocks_from_hours(hours: list[dict], tz: str, facing: float | None,
                       lat: float | None = None, lon: float | None = None) -> list[dict]:
-    """3 h blocks. `daylight`: at least one hour of the block has surfable light
-    (same sunrise/sunset window as the best windows; fixed 06-18 without lat/lon)."""
+    """3 h blocks. `daylight`: the block's first hour (the label on screen) has
+    surfable light, same sunrise/sunset window as the best windows (fixed 06-18
+    without lat/lon). "Any hour lit" would make the 03h block eligible in summer,
+    since dawn light (sunrise - 20 min, ~04:53 in December) reaches its last hour."""
     zone = ZoneInfo(tz)
     groups: dict[int, list[dict]] = {}
     for h in hours:
@@ -352,7 +354,7 @@ def blocks_from_hours(hours: list[dict], tz: str, facing: float | None,
             "rating": rating(score),
             "confidence": _worst([h["confidence"] for h in hs]),
             "live": any(h["live"] for h in hs),
-            "daylight": any(is_daylight_hour(h["ts"], zone, lat, lon) for h in hs),
+            "daylight": is_daylight_hour(start, zone, lat, lon),
         })
     return out
 

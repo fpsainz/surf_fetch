@@ -50,8 +50,7 @@ def _lit(b, spot):
     from surf import quality
     from tests.helpers import SPOTS, TZ
     cfg = SPOTS[spot]
-    return any(quality.is_daylight_hour(b["ts"] + k * 3600, ZoneInfo(TZ), cfg["lat"], cfg["lon"])
-               for k in range(3))
+    return quality.is_daylight_hour(b["ts"], ZoneInfo(TZ), cfg["lat"], cfg["lon"])
 
 
 @pytest.mark.parametrize("spot", ["quebra-mar", "morro-do-maluf"])
@@ -70,6 +69,17 @@ def test_best_slot_skips_night_blocks():
     fc = forecast("morro-do-maluf")
     best = {b["time"]: b["is_best_slot"] for b in fc["blocks"]}
     assert best == {"15:00": False, "18:00": True, "21:00": False, "00:00": False}
+
+
+def test_night_run_never_highlights_03h():
+    # real 14-day data, run at 23:10: blocks 21h, 00h, 03h, 06h. The 03h block reaches
+    # dawn light (~04:53) in its last hour but starts in the dark: not eligible.
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    for spot in ("quebra-mar", "morro-do-maluf"):
+        fc = forecast(spot, days14=True, now=datetime(2026, 12, 14, 23, 10, tzinfo=ZoneInfo("America/Sao_Paulo")))
+        assert [b["time"] for b in fc["blocks"]] == ["21:00", "00:00", "03:00", "06:00"]
+        assert not any(b["is_best_slot"] for b in fc["blocks"][:3])
 
 
 def test_night_run_highlights_nothing():

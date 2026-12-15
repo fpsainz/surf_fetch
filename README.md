@@ -197,9 +197,13 @@ módulo para calibrar sem mexer na lógica.
   `h_min`/`h_max` são a altura **efetiva na arrebentação**.
 - `is_best_slot`: no máximo um bloco, o de maior nota entre os blocos **com luz**, e só se
   a nota for pelo menos 4.0 (REGULAR).
-  - Um bloco tem luz se pelo menos uma das suas horas estiver na mesma janela diurna dos
-    melhores horários: nascer/pôr do sol de `surf/sun.py` ± 20 min.
-  - Numa coleta noturna, o bloco das 03h não é destacado.
+  - Um bloco tem luz quando a **hora em que ele começa** (a que aparece na tela) está na
+    mesma janela diurna dos melhores horários: nascer/pôr do sol de `surf/sun.py`
+    ± 20 min.
+  - Contar o bloco se *qualquer* hora tivesse luz não serve: em dezembro a claridade
+    começa ~04:53, e o bloco das 03h passaria a valer. A sessão do amanhecer continua
+    aparecendo na faixa de melhor horário (ex.: `05h-09h`).
+  - Numa coleta noturna, os blocos 21h, 00h e 03h não são destacados; 18h e 06h podem ser.
   - Num dia flat nada é destacado.
 - `confidence` (bloco): o **pior** nível entre as horas do bloco. `confidence` (topo): média
   dos 4 blocos exibidos, arredondada (um empate em .5 vai para baixo). Fica `null` quando
