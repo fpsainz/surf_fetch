@@ -62,6 +62,7 @@
 
 #include <qrcode.h>  // gerador de QR do ESP-IDF (espressif/qrcode)
 
+#include "freshness.h"
 #include "wifi_portal.h"
 
 // Opcional: o jeito normal é configurar o Wi-Fi pelo celular (portal). Se existir, o
@@ -85,6 +86,8 @@ static const char *NTP_2 = "pool.ntp.org";
 // Acorda em HH:25. A Action roda em HH:15 (cron "15 9-23,0" + "15 3,6" UTC), e o deploy
 // do Pages leva alguns minutos. Só vale acordar nas horas em que ela publica:
 // 00h, 03h e 06h..21h no horário de Brasília. Mudou o cron? Mude esta máscara.
+// Se às HH:25 o arquivo ainda é da publicação anterior (Last-Modified antes de HH:15),
+// confere de novo às HH:40 e HH:55: veja freshness.h.
 constexpr int WAKE_MINUTE = 25;
 constexpr uint32_t UPDATE_HOURS =
     (1UL << 0) | (1UL << 3) | (((1UL << 22) - 1) & ~((1UL << 6) - 1));  // 0, 3, 6..21
@@ -489,9 +492,12 @@ enum FetchResult { FETCH_NEW, FETCH_NOT_MODIFIED, FETCH_ERROR };
 
 // GET da tela atual. FETCH_NEW: `frame` recebeu os 26 928 bytes e `etagOut` o novo
 // ETag. FETCH_NOT_MODIFIED: `frame` não é tocado. FETCH_ERROR: `frame` pode estar sujo.
+// `lastModOut`: Last-Modified da resposta em unix time, 0 se não veio (o Pages não o
+// manda no 304; quem chama mantém o valor guardado com o cache).
 // etag vazio = GET incondicional. bypassCdn: query única para furar o cache de ~10 min
 // do CDN do Pages (o arquivo servido é o mesmo; a query é ignorada pelo GitHub).
-static FetchResult fetchFrame(const String &etag, bool bypassCdn, String &etagOut) {
+static FetchResult fetchFrame(const String &etag, bool bypassCdn, String &etagOut,
+                              uint32_t &lastModOut) {
   String url = String(BASE_URL) + "/" + SPOTS[spotIdx] + "/" + SCREENS[screenIdx];
   if (bypassCdn) url += "?t=" + String((uint32_t)time(nullptr)) + String(millis());
   // Dado público e sem segredo: sem validar a cadeia TLS evita embutir e manter um CA
@@ -506,8 +512,9 @@ static FetchResult fetchFrame(const String &etag, bool bypassCdn, String &etagOu
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setUserAgent("surf-fetch-epaper/1.0");
   if (!http.begin(client, url)) return FETCH_ERROR;
-  const char *headers[] = {"ETag"};
-  http.collectHeaders(headers, 1);
+  const char *headers[] = {"ETag", "Last-Modified"};
+  http.collectHeaders(headers, 2);
+  lastModOut = 0;
   if (etag.length()) http.addHeader("If-None-Match", etag);
   if (bypassCdn) http.addHeader("Cache-Control", "no-cache");
 
@@ -530,6 +537,10 @@ static FetchResult fetchFrame(const String &etag, bool bypassCdn, String &etagOu
     } else {
       LOG("HTTP: Content-Length %d, esperado %u\n", size, (unsigned)FRAME_BYTES);
     }
+  }
+  if (res != FETCH_ERROR) {
+    int64_t lm = freshness::parseHttpDate(http.header("Last-Modified").c_str());
+    if (lm > 0 && lm <= (int64_t)UINT32_MAX) lastModOut = (uint32_t)lm;
   }
   LOG("GET %s -> %d (%lu ms)\n", url.c_str(), code, millis() - t0);
   http.end();
@@ -561,8 +572,21 @@ static void writeCache(int id, const String &etag) {
   if (!ok) LOG("Cache: falha ao gravar %s\n", cachePath(id).c_str());
 }
 
-static void markChecked(int id) {
+// Conferência com sucesso. `lastMod` (0 = não veio) é guardado junto: um 304 não traz
+// Last-Modified, mas confirma que a cópia é a mesma de quando ele foi gravado.
+// `replaceLastMod`: a cópia mudou (200), então um Last-Modified antigo não vale mais.
+static void markChecked(int id, uint32_t lastMod, bool replaceLastMod) {
+  if (lastMod) prefs.putUInt(key('m', id).c_str(), lastMod);
+  else if (replaceLastMod && prefs.isKey(key('m', id).c_str()))
+    prefs.remove(key('m', id).c_str());
   if (timeValid()) prefs.putUInt(key('t', id).c_str(), (uint32_t)time(nullptr));
+}
+
+// Próxima conferência da tela `id` (freshness::nextCheckDue), em unix time; 0 = em dia
+// até o próximo slot.
+static time_t checkDue(int id, time_t now) {
+  return (time_t)freshness::nextCheckDue(lastSlot(now), prefs.getUInt(key('t', id).c_str(), 0),
+                                         prefs.getUInt(key('m', id).c_str(), 0));
 }
 
 // ---------------------------------------------------------------- display
@@ -814,9 +838,10 @@ static void forceRefresh() {
   LOG("Clique longo: download forcado de %s/%s\n", SPOTS[spotIdx], SCREENS[screenIdx]);
   if (ensureWifi(true)) {
     String newEtag;
-    if (fetchFrame("", true, newEtag) == FETCH_NEW) {
+    uint32_t lastMod = 0;
+    if (fetchFrame("", true, newEtag, lastMod) == FETCH_NEW) {
       writeCache(id, newEtag);
-      markChecked(id);
+      markChecked(id, lastMod, true);
       recordSyncResult(true);
       drawFrameFull();  // sempre redesenha completo: confirma o clique longo e limpa ghosting
       rememberShown(id);
@@ -845,9 +870,9 @@ static void showCurrent(ShowMode mode, bool force) {
 
   const int id = frameId();
   bool have = readCache(id);
-  uint32_t checked = prefs.getUInt(key('t', id).c_str(), 0);
   time_t now = time(nullptr);
-  bool fresh = have && timeValid() && (time_t)checked >= lastSlot(now);
+  time_t due = timeValid() ? checkDue(id, now) : 0;
+  bool fresh = have && timeValid() && (due == 0 || due > now);
 
   bool wantNetwork = (mode == REVALIDATE) || !fresh;
   if (wantNetwork && mode == CLOCK_TICK && have && timeValid() && rtcLastSyncFailTs > 0 &&
@@ -857,19 +882,23 @@ static void showCurrent(ShowMode mode, bool force) {
 
   bool fetchedNew = false;
   if (wantNetwork) {
+    if (have && timeValid() && !fresh && due != lastSlot(now)) {
+      LOG("Publicacao atrasada (Last-Modified antes de HH:15): conferindo de novo\n");
+    }
     if (ensureWifi()) {
       String etag = have ? prefs.getString(key('e', id).c_str(), "") : "";
       String newEtag;
-      switch (fetchFrame(etag, false, newEtag)) {
+      uint32_t lastMod = 0;
+      switch (fetchFrame(etag, false, newEtag, lastMod)) {
         case FETCH_NEW:
           writeCache(id, newEtag);
-          markChecked(id);
+          markChecked(id, lastMod, true);
           recordSyncResult(true);
           have = true;
           fetchedNew = true;
           break;
         case FETCH_NOT_MODIFIED:
-          markChecked(id);
+          markChecked(id, lastMod, false);
           recordSyncResult(true);
           break;
         case FETCH_ERROR:
@@ -1034,6 +1063,13 @@ static int buttonFromWakeMask(uint64_t mask) {
       (isClockScreen() && timeValid())
           ? secondsToNextMinute()
           : secondsToNextSlot(afterTimer ? MIN_GAP_AFTER_TIMER_S : MIN_GAP_AFTER_BUTTON_S);
+  if (!isClockScreen() && timeValid()) {
+    // Publicação atrasada: acorda na próxima tentativa (HH:40/HH:55) em vez do próximo slot.
+    // (No relógio não precisa: ele acorda todo minuto e o showCurrent já confere.)
+    time_t now = time(nullptr);
+    time_t due = checkDue(frameId(), now);
+    if (due > now && (uint32_t)(due - now) < sleepS) sleepS = (uint32_t)(due - now);
+  }
   rtcGuardTrips = 0;  // ciclo terminou normalmente
   LOG("Dormindo %lu s%s\n", (unsigned long)sleepS, timeValid() ? "" : " (relogio invalido)");
   Serial.flush();
