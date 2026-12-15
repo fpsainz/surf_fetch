@@ -133,10 +133,12 @@ constexpr int PIN_EPD_DC = 46;
 constexpr int PIN_EPD_RST = 47;
 constexpr int PIN_EPD_BUSY = 48;
 
-constexpr int PIN_ROT_UP = 1;
-constexpr int PIN_ROT_DOWN = 2;
-constexpr int PIN_ROT_PUSH = 3;
-constexpr int PIN_EXIT = 6;
+// Mapa do código de fábrica da Elecrow (factory_sourecode/5.79_tow/main/main.ino):
+// EXIT_KEY 1, HOME_KEY 2 (MENU, não usado aqui), PRV_KEY 6, NEXT_KEY 4, OK_KEY 5.
+constexpr int PIN_ROT_UP = 6;
+constexpr int PIN_ROT_DOWN = 4;
+constexpr int PIN_ROT_PUSH = 5;
+constexpr int PIN_EXIT = 1;
 static const int BUTTONS[] = {PIN_ROT_UP, PIN_ROT_DOWN, PIN_ROT_PUSH, PIN_EXIT};  // ativos em LOW
 
 GxEPD2_BW<GxEPD2_579_GDEY0579T93, GxEPD2_579_GDEY0579T93::HEIGHT> display(
@@ -439,7 +441,9 @@ static bool ensureWifi(bool retry = false) {
     wifiOk = waitWifi(WIFI_TIMEOUT_MS);
   }
   if (!wifiOk) {
-    LOG("Wi-Fi: falhou (%lu ms)\n", millis() - t0);
+    // status: 1 = rede não encontrada, 4 = conexão recusada (senha?), 6 = desconectado
+    LOG("Wi-Fi: falhou (%lu ms, status %d, rede \"%s\")\n", millis() - t0,
+        (int)WiFi.status(), creds.ssid.c_str());
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     return false;
