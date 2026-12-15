@@ -378,7 +378,9 @@ static void touchDeadline() {
 }
 
 static void startSafetyNet() {
-  touchDeadline();
+  // Só o prazo: a tarefa ainda não está no watchdog, e esp_task_wdt_reset() reclamaria
+  // "task not found". Ela entra no watchdog (e é alimentada) logo abaixo.
+  awakeDeadline = millis() + HARD_AWAKE_LIMIT_MS;
   xTaskCreatePinnedToCore(guardTask, "guard", 4096, nullptr, configMAX_PRIORITIES - 2,
                           nullptr, 0);
   esp_task_wdt_config_t cfg = {
