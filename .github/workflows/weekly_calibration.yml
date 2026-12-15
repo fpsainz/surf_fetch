@@ -29,12 +29,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Only what the calibration imports (requests); no browser, no Pillow.
-      - name: Install requests (pinned in requirements.txt)
-        run: pip install "$(grep -E '^requests==' requirements.txt | cut -d' ' -f1)"
+      # Only what the calibration and Surfline spider need; no browser, no Pillow.
+      - name: Install dependencies (requests, scrapy, scrapy-impersonate)
+        run: pip install "$(grep -E '^requests==' requirements.txt | cut -d' ' -f1)" scrapy scrapy-impersonate
+
+      - name: Scrape Surfline (impersonate)
+        run: scrapy runspider scrapy_surfline/surfline_spider.py -O scrapy_surfline/surfline.csv || true
 
       - name: Compare (quebra-mar, morro-do-maluf)
-        run: python scripts/calibrate_sp.py --spots quebra-mar,morro-do-maluf --delay 8
+        run: |
+          if [ -f scrapy_surfline/surfline.csv ] && [ "$(wc -l < scrapy_surfline/surfline.csv)" -gt 1 ]; then
+            python scripts/calibrate_sp.py --spots quebra-mar,morro-do-maluf --delay 8 --surfline-csv scrapy_surfline/surfline.csv
+          else
+            python scripts/calibrate_sp.py --spots quebra-mar,morro-do-maluf --delay 8
+          fi
 
       - name: Status of the sources
         if: always()

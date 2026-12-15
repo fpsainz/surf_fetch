@@ -25,3 +25,7 @@ firmware/.pio/
 
 # Calibração offline (scripts/calibrate_sp.py): páginas baixadas e relatórios locais
 calibration/
+
+# Scrapy Surfline: ambiente virtual e CSVs temporarios
+scrapy_surfline/.venv/
+scrapy_surfline/*.csv

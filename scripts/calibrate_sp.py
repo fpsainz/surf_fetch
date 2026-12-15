@@ -47,6 +47,7 @@ to the same site, a plain User-Agent, and pages cached for --cache-hours.
 
 --surfline-csv columns: spot,valid_local,surf_min,surf_max  (valid_local = "2026-12-16 09:00",
 local time; read from the Surfline spot page in your browser).
+Also accepted (scrapy_surfline output): spot,datetime,h_min_m,h_max_m (datetime in UTC-3).
 """
 from __future__ import annotations
 
@@ -269,8 +270,11 @@ def read_manual(path: Path, tz: str = "America/Sao_Paulo") -> dict[str, dict[int
     out: dict[str, dict[int, tuple[float, float]]] = {}
     with path.open(newline="", encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
-            ts = int(datetime.strptime(r["valid_local"].strip(), "%Y-%m-%d %H:%M").replace(tzinfo=zone).timestamp())
-            out.setdefault(r["spot"].strip(), {})[ts] = (float(r["surf_min"]), float(r["surf_max"]))
+            when = (r.get("valid_local") or r["datetime"]).strip()
+            lo = r.get("surf_min") or r["h_min_m"]
+            hi = r.get("surf_max") or r["h_max_m"]
+            ts = int(datetime.strptime(when, "%Y-%m-%d %H:%M").replace(tzinfo=zone).timestamp())
+            out.setdefault(r["spot"].strip(), {})[ts] = (float(lo), float(hi))
     return out
 
 
