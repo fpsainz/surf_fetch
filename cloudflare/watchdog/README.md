@@ -23,7 +23,8 @@ A cada 15 min (`3,18,33,48 * * * *`, UTC), o Worker:
 O primeiro tique cai 3 min depois do horário (:15 → :18), e a publicação leva ~2 min, então
 fica pronta antes da busca do aparelho às :25. O agendamento do GitHub continua ativo: quem
 chegar primeiro publica e o outro vê isso. Se os dois dispararem juntos, o `concurrency` do
-workflow põe um na fila; não há conflito.
+workflow põe um na fila, e a execução agendada que chega depois de o horário já ter sido
+publicado para logo no começo (job `gate`, `scripts/schedule_gate.py`), sem coletar de novo.
 
 Os disparos do Worker aparecem no Actions como `workflow_dispatch` feitos pelo bot do App.
 Para medir quanto o agendamento do GitHub falha:

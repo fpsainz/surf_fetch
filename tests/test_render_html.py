@@ -10,7 +10,6 @@ INTENTIONAL layout change:  UPDATE_GOLDEN=1 python -m pytest tests/test_render_h
 """
 import os
 import re
-from pathlib import Path
 
 import pytest
 from PIL import Image, ImageChops

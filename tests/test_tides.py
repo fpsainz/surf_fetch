@@ -114,3 +114,12 @@ def test_pipeline_falls_back_to_fitted_harmonic_when_provider_has_no_extremes():
     ok = {"source": "open-meteo", "hours": hours, "tide_series": pts,
           "tides": [{"ts": t0 + 6 * 3600, "type": "HIGH", "h": 1.2}, {"ts": t0 + 12 * 3600, "type": "LOW", "h": 0.3}]}
     assert SF.apply_tide_model({}, ok) == "OPEN_METEO" and len(ok["tides"]) == 2  # provider kept
+
+
+def test_hourly_anomaly_repeated_timestamp_and_edges():
+    from surf.tides import hourly_anomaly
+    f = hourly_anomaly([(0, 0.1), (3600, 0.3), (3600, 0.9), (7200, 0.5)])
+    assert f(3600) == pytest.approx(0.3)          # repeated ts: first value, no ZeroDivisionError
+    assert f(1800) == pytest.approx(0.2)
+    assert f(-10) == pytest.approx(0.1) and f(99999) == pytest.approx(0.5)  # held flat outside
+    assert hourly_anomaly([])(123) == 0.0

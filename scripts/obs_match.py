@@ -64,7 +64,12 @@ TYPE_PT = {**WIND_PT, None: ""}
 
 
 def obs_ts(row: dict) -> int:
-    return int(datetime.fromisoformat(row["obs_local"]).timestamp())
+    """obs_local carries its offset ("2026-12-14T05:00-03:00"); one typed without it is
+    São Paulo time, not the time zone of whatever machine runs this."""
+    dt = datetime.fromisoformat(row["obs_local"])
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=ZoneInfo("America/Sao_Paulo"))
+    return int(dt.timestamp())
 
 
 def fmt_num(x, nd=2) -> str:

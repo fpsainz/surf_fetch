@@ -77,3 +77,15 @@ def test_spots_list_header_up_to_date():
     cfg = (FIRMWARE / "src" / "panel_config.h").read_text(encoding="utf-8")
     for key in re.search(r'spot\[2\] = \{"([^"]+)", "([^"]+)"\}', cfg).groups():
         assert f'{{"{key}",' in header
+
+
+def test_portal_shows_board_diagnostics():
+    """The phone page has a 'Diagnóstico da placa' block fed by main.cpp, escaped by the
+    portal; RSSI and crashes are written to NVS only when they change or happen."""
+    portal = (FIRMWARE / "src" / "wifi_portal.cpp").read_text(encoding="utf-8")
+    main = (FIRMWARE / "src" / "main.cpp").read_text(encoding="utf-8")
+    assert "Diagnóstico da placa" in portal and "esc(d.substring(" in portal
+    assert "runWifiPortal({drawWifiSetup, portalTick, portalDiagnostics}" in main
+    for s in ("Firmware de ", "Última atualização", "Sinal do Wi-Fi", "Bateria", "Última falha"):
+        assert s in main
+    assert 'abs(rssi - prefs.getChar("rssi", 0)) >= 3' in main

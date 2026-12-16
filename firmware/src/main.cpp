@@ -125,6 +125,7 @@ constexpr uint32_t WIFI_TIMEOUT_MS = 12000;
 constexpr uint32_t NTP_TIMEOUT_MS = 5000;
 constexpr uint16_t HTTP_TIMEOUT_MS = 10000;
 constexpr uint32_t HARD_AWAKE_LIMIT_MS = 45000;  // sem interação: deep sleep na marra
+constexpr uint32_t PREFETCH_BUDGET_MS = 20000;   // conferência das outras telas, no total
 constexpr uint32_t TASK_WDT_TIMEOUT_MS = 60000;  // última linha: reset se nem o guarda rodar
 constexpr uint8_t GUARD_TRIPS_MAX = 3;  // sonos forçados seguidos antes de desistir do relógio
 
@@ -209,6 +210,7 @@ RTC_DATA_ATTR static int32_t rtcFullFrameId = -1;   // frameId fisicamente no pa
 RTC_DATA_ATTR static uint32_t rtcFullCrc = 0;       // CRC32 do .bin fisicamente no painel
 RTC_DATA_ATTR static time_t rtcLastSyncFailTs = 0;  // backoff: Wi-Fi, TLS ou HTTP falhou
 RTC_DATA_ATTR static uint8_t rtcGuardTrips = 0;     // sonos forçados pelo guarda seguidos
+RTC_DATA_ATTR static int32_t rtcTurnKey = -1;       // última troca da rotação aplicada
 
 #define LOG(...) Serial.printf(__VA_ARGS__)
 
@@ -512,6 +514,9 @@ static bool waitWifi(uint32_t timeoutMs) {
 static void wifiOff();
 
 // retry: tenta de novo mesmo se já falhou neste ciclo (clique longo).
+// Rede aberta (senha salva vazia): nullptr, como o portal faz ao testar a rede.
+static const char *wifiPass() { return creds.pass.length() ? creds.pass.c_str() : nullptr; }
+
 static bool ensureWifi(bool retry = false) {
   if (wifiOk && WiFi.status() == WL_CONNECTED) return true;
   if (wifiOk) {  // conectou neste ciclo e caiu (ex.: na janela de cliques)
@@ -529,7 +534,7 @@ static bool ensureWifi(bool retry = false) {
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   if (rtcChannel > 0) {
-    WiFi.begin(creds.ssid.c_str(), creds.pass.c_str(), rtcChannel, rtcBssid, true);
+    WiFi.begin(creds.ssid.c_str(), wifiPass(), rtcChannel, rtcBssid, true);
     wifiOk = waitWifi(WIFI_FAST_TIMEOUT_MS);
     if (!wifiOk) {
       WiFi.disconnect();
@@ -537,7 +542,7 @@ static bool ensureWifi(bool retry = false) {
     }
   }
   if (!wifiOk) {
-    WiFi.begin(creds.ssid.c_str(), creds.pass.c_str());
+    WiFi.begin(creds.ssid.c_str(), wifiPass());
     wifiOk = waitWifi(WIFI_TIMEOUT_MS);
   }
   if (!wifiOk) {
@@ -558,6 +563,8 @@ static bool ensureWifi(bool retry = false) {
     rtcChannel = 0;
   }
   LOG("Wi-Fi: ok em %lu ms, RSSI %d dBm\n", millis() - t0, WiFi.RSSI());
+  const int rssi = WiFi.RSSI();  // para o diagnóstico do portal
+  if (rssi < 0 && abs(rssi - prefs.getChar("rssi", 0)) >= 3) prefs.putChar("rssi", (int8_t)rssi);
 
   if (!ntpSynced) {
     sntp_set_time_sync_notification_cb([](struct timeval *) { ntpSynced = true; });
@@ -1054,10 +1061,17 @@ static void forceRefresh() {
 // muda de pico usam o cache, sem ligar o rádio de novo. Usa o buffer `frame` e, no fim,
 // devolve a ele a tela atual. Uma falha aqui não é falha de sync: a tela será conferida
 // quando aparecer.
+// Para na primeira falha (rede ou servidor ruim: as outras também falhariam) e não passa
+// de PREFETCH_BUDGET_MS, para não manter o rádio ligado ~1 min com o Pages lento.
 static void prefetchOthers() {
   if (!wifiOk || WiFi.status() != WL_CONNECTED || !timeValid()) return;
+  const uint32_t t0 = millis();
   for (int id = 0; id < N_SPOTS * N_SCREENS; id++) {
     if (id == frameId()) continue;
+    if (millis() - t0 > PREFETCH_BUDGET_MS || WiFi.status() != WL_CONNECTED) {
+      LOG("Prefetch: interrompido (%lu ms)\n", (unsigned long)(millis() - t0));
+      break;
+    }
     const int sp = id / N_SCREENS, s = id % N_SCREENS;
     time_t now = time(nullptr);
     bool have = readCache(id);
@@ -1076,6 +1090,7 @@ static void prefetchOthers() {
         markChecked(id, lastMod, false);
         break;
       case FETCH_ERROR:
+        id = N_SPOTS * N_SCREENS;  // sai do laço
         break;
     }
   }
@@ -1115,7 +1130,8 @@ static void showCurrent(ShowMode mode, bool force) {
       String etag = have ? prefs.getString(key('e', id).c_str(), "") : "";
       String newEtag;
       uint32_t lastMod = 0;
-      switch (fetchFrame(spotIdx, screenIdx, etag, false, newEtag, lastMod)) {
+      const FetchResult got = fetchFrame(spotIdx, screenIdx, etag, false, newEtag, lastMod);
+      switch (got) {
         case FETCH_NEW:
           writeCache(id, newEtag);
           markChecked(id, lastMod, true);
@@ -1132,7 +1148,8 @@ static void showCurrent(ShowMode mode, bool force) {
           recordSyncResult(false);
           break;
       }
-      prefetchOthers();
+      // Com o servidor ou a rede falhando, as outras telas falhariam do mesmo jeito.
+      if (got != FETCH_ERROR) prefetchOthers();
     } else if (attempt || !hasCreds) {
       // Só uma tentativa real conta como falha: o Wi-Fi que já falhou neste ciclo (outro
       // clique na janela interativa) não renova a hora da "Falha" nem estica o backoff.
@@ -1227,14 +1244,25 @@ static void syncCacheSlots() {
   }
 }
 
-// Acordou pelo timer na virada do minuto: se é hora de girar, passa para a tela da vez.
+// Acordou pelo timer: se a troca em vigor mudou desde a última aplicada, passa para a tela
+// dela. Pela chave (dia + número da troca), e não pelo minuto exato: um despertar atrasado
+// (RTC) ou uma janela de cliques na virada não perdem a troca. Um clique continua valendo
+// até a próxima troca, porque a chave só muda nela.
 static void applyRotation() {
   if (!timeValid()) return;
   time_t now = time(nullptr);
-  struct tm lt;
+  struct tm lt, day;
   localtime_r(&now, &lt);
-  int s = rotation::screenAt(lt.tm_hour, lt.tm_min, panel.everyMin, N_SCREENS);
-  if (s < 0 || s == screenIdx) return;
+  time_t dayStart = now - rotation::DAY_START_MIN * 60;  // o "dia" da rotação começa às 5h30
+  localtime_r(&dayStart, &day);
+  const int turn = rotation::turnKey(lt.tm_hour, lt.tm_min, panel.everyMin);
+  const int32_t key = ((day.tm_year % 100) * 366 + day.tm_yday) * 20000 + turn;
+  if (key == rtcTurnKey) return;
+  const bool first = rtcTurnKey < 0;  // ligou agora: só começa a contar
+  rtcTurnKey = key;
+  if (first) return;
+  int s = rotation::screenOfKey(turn, N_SCREENS);
+  if (s == screenIdx) return;
   screenIdx = s;
   prefs.putUChar("screen", screenIdx);
   LOG("Rotacao: %s / %s\n", panel.spot[spotIdx].c_str(), SCREENS[screenIdx]);
@@ -1362,10 +1390,60 @@ static bool portalTick() {
 
 // Abre o portal. Salvou: reinicia e já mostra a previsão com a rede nova. Cancelou ou
 // ninguém usou: volta para a tela atual e dorme.
+// "16/12 11:28" na hora local, ou "" se a hora é desconhecida.
+static String shortTime(uint32_t ts) {
+  if (!ts) return "";
+  time_t t = ts;
+  struct tm lt;
+  localtime_r(&t, &lt);
+  char b[16];
+  snprintf(b, sizeof b, "%02d/%02d %02d:%02d", lt.tm_mday, lt.tm_mon + 1, lt.tm_hour, lt.tm_min);
+  return b;
+}
+
+// Rodapé da página de configuração: a saúde da placa sem o cabo USB.
+static String portalDiagnostics() {
+  static const char *MON = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  const char *d = __DATE__;  // "Dec 16 2026"
+  char mon[4] = {d[0], d[1], d[2], 0};
+  const int m = (int)((strstr(MON, mon) - MON) / 3) + 1;
+  char build[24];
+  snprintf(build, sizeof build, "%02d/%02d/%.4s %.5s", atoi(d + 4), m, d + 7, __TIME__);
+  String out = String("Firmware de ") + build + "\n";
+
+  const uint32_t syncTs = prefs.getUInt("sync_ts", 0);
+  const uint8_t st = prefs.getUChar("sync_st", SYNC_NONE);
+  out += "Última atualização: ";
+  out += st == SYNC_NONE || !syncTs ? String("nenhuma ainda")
+                                    : shortTime(syncTs) + (st == SYNC_OK ? " (ok)" : " (falhou)");
+  out += "\n";
+
+  const int rssi = prefs.getChar("rssi", 0);
+  out += "Sinal do Wi-Fi: ";
+  out += rssi < 0 ? String(rssi) + " dBm (" + (rssi >= -60 ? "bom" : rssi >= -72 ? "médio" : "fraco") + ")"
+                  : String("ainda não medido");
+  out += "\n";
+
+  const int8_t b = batteryPercent();
+  out += b < 0 ? String("Bateria: não medida (sem divisor no IO9)") : "Bateria: " + String(b) + "%";
+  out += "\n";
+
+  const uint8_t rs = prefs.getUChar("crash_rs", 0);
+  out += "Última falha: ";
+  if (!rs) {
+    out += "nenhuma registrada";
+  } else {
+    out += rs == ESP_RST_PANIC ? "travamento" : rs == ESP_RST_BROWNOUT ? "queda de tensão" : "watchdog";
+    const String when = shortTime(prefs.getUInt("crash_ts", 0));
+    if (when.length()) out += " em " + when;
+  }
+  return out;
+}
+
 [[noreturn]] static void runPortal() {
   LOG("Abrindo o portal de configuracao do Wi-Fi\n");
   waitRelease(3000);  // quem segurou EXIT para entrar não cancela na hora
-  PortalResult r = runWifiPortal({drawWifiSetup, portalTick}, hasCreds ? creds.ssid : String());
+  PortalResult r = runWifiPortal({drawWifiSetup, portalTick, portalDiagnostics}, hasCreds ? creds.ssid : String());
   wifiTried = wifiOk = false;
   if (r == PORTAL_SAVED) {
     rtcChannel = 0;  // o canal/BSSID guardado era da rede antiga
@@ -1405,6 +1483,12 @@ void setup() {
   // próximo horário. Evita um laço de travamentos drenando a bateria.
   if (crashedLastTime()) {
     LOG("\nReset por falha (motivo %d): direto para o deep sleep\n", (int)esp_reset_reason());
+    Preferences p;  // para o diagnóstico do portal: motivo e hora da última falha
+    if (p.begin("surf", false)) {
+      p.putUChar("crash_rs", (uint8_t)esp_reset_reason());
+      p.putUInt("crash_ts", timeValid() ? (uint32_t)time(nullptr) : 0);
+      p.end();
+    }
     Serial.flush();
     enterDeepSleep(secondsToNextSlot(MIN_GAP_AFTER_TIMER_S));
   }

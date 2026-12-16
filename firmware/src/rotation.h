@@ -38,6 +38,27 @@ inline int screenAt(int hour, int min, int every, int nScreens) {
   return (off / every) % nScreens;
 }
 
+// Chave da troca em vigor no minuto (hour, min): o número da troca desde as 5h30
+// (minutos desde 5h30 / intervalo), com NIGHT_KEY somado das 22h às 5h29, para que 22h00 seja
+// sempre uma troca. Junto com o dia, o firmware guarda a última chave aplicada e troca
+// sempre que ela muda: um despertar atrasado ou um clique na virada não perdem a troca.
+constexpr int NIGHT_KEY = 10000;
+
+inline int turnKey(int hour, int min, int every) {
+  if (!validEvery(every)) every = DEFAULT_EVERY_MIN;
+  const int t = hour * 60 + min;
+  int off = t - DAY_START_MIN;
+  if (off < 0) off += 24 * 60;
+  const bool night = t >= NIGHT_START_MIN || t < DAY_START_MIN;
+  return off / every + (night ? NIGHT_KEY : 0);
+}
+
+// Tela da troca em vigor (a da chave): de dia gira, à noite fica a Surf hoje.
+inline int screenOfKey(int key, int nScreens) {
+  if (nScreens <= 0) return 0;
+  return key >= NIGHT_KEY ? 0 : key % nScreens;
+}
+
 // Este minuto muda o que a rotação mostra? As trocas do dia, mais 22h00 (vai para a Surf
 // hoje) e 5h30 (recomeça). As trocas da noite só mantêm a Surf hoje: no modo sem relógio
 // a placa não precisa acordar para elas.

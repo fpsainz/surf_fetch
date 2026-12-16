@@ -2,7 +2,8 @@
 import sys, json
 from datetime import datetime
 from zoneinfo import ZoneInfo
-sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]))
+ROOT = __import__("pathlib").Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 import surf.openmeteo as om, surf_fetch as sf
 from surf import quality, metar
 
@@ -12,8 +13,12 @@ def patched(sess, url, params, *a, **k):
     return orig(sess, url, params, *a, **k)
 om.get_json = patched
 
-spots = sf.load_spots(sf.Path("spots.json"))
+if len(sys.argv) != 4:
+    sys.exit("uso: backtest.py PICO AAAA-MM-DD HORAS (ex.: morro-do-maluf 2026-12-14 5,6,12)")
+spots = sf.load_spots(ROOT / "spots.json")  # funciona de qualquer pasta
 key = sys.argv[1]; day = sys.argv[2]; hrs = [int(x) for x in sys.argv[3].split(",")]
+if key not in spots:
+    sys.exit(f"pico desconhecido: {key}")
 cfg = dict(spots[key]); cfg["key"] = key; cfg.setdefault("tide_datum_offset", 0.0)
 tz = ZoneInfo(cfg["tz"])
 res = sf.try_openmeteo(cfg)

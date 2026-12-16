@@ -114,15 +114,15 @@
     "lat": -24.0108,
     "lon": -46.2654,
     "tz": "America/Sao_Paulo",
-    "facing": 150,
+    "facing": 95,
     "min_surfable_m": 0.4,
     "height_factor": 1.0,
     "directional_attenuation": [
-      [120, 180, 0.85],
-      [90, 119, 0.6],
-      [181, 210, 0.6],
-      [60, 89, 0.35],
-      [211, 240, 0.35]
+      [65, 125, 0.85],
+      [35, 64, 0.6],
+      [126, 155, 0.6],
+      [5, 34, 0.35],
+      [156, 185, 0.35]
     ],
     "attenuation_default": 0.2,
     "ideal_tide": {
@@ -134,7 +134,7 @@
     "tide_datum_offset": 0.8,
     "metar": "SBST",
     "metar_max_age_min": 90,
-    "_nota": "facing estimado: o litoral do OSM em volta do ponto é de costão (32-123°); interpolado entre Tombo (142) e Pitangueiras (153)"
+    "_nota": "facing medido em 16/12/2026 pelo OSM: eixo da faixa de areia (Praia das Astúrias, way 316680493, 760 m) dá 95° e a linha de costa encostada na areia dá 89°; a praia é voltada para leste, mais abrigada que Tombo e Pitangueiras"
   },
   "guaruja-pitangueiras": {
     "name": "Pitangueiras",
@@ -470,15 +470,15 @@
     "lat": -23.7814,
     "lon": -45.6482,
     "tz": "America/Sao_Paulo",
-    "facing": 185,
+    "facing": 175,
     "min_surfable_m": 0.4,
     "height_factor": 1.0,
     "directional_attenuation": [
-      [155, 215, 0.85],
-      [125, 154, 0.6],
-      [216, 245, 0.6],
-      [95, 124, 0.35],
-      [246, 275, 0.35]
+      [145, 205, 0.85],
+      [115, 144, 0.6],
+      [206, 235, 0.6],
+      [85, 114, 0.35],
+      [236, 265, 0.35]
     ],
     "attenuation_default": 0.2,
     "ideal_tide": {
@@ -487,7 +487,7 @@
       "preferred_trend": "ANY"
     },
     "tide_datum_offset": 0.7,
-    "_nota": "facing estimado: OSM instável no canto (176-211°)"
+    "_nota": "facing medido em 16/12/2026 pelo OSM: eixo da faixa de areia da Praia Camburi (way 217996877, 1,2 km, bem alongada) dá 175°; Camburizinho, ao lado, dá 178°"
   },
   "boicucanga": {
     "name": "Boiçucanga",
@@ -495,15 +495,15 @@
     "lat": -23.7878,
     "lon": -45.6265,
     "tz": "America/Sao_Paulo",
-    "facing": 190,
+    "facing": 205,
     "min_surfable_m": 0.4,
     "height_factor": 1.0,
     "directional_attenuation": [
-      [160, 220, 0.85],
-      [130, 159, 0.6],
-      [221, 250, 0.6],
-      [100, 129, 0.35],
-      [251, 280, 0.35]
+      [175, 235, 0.85],
+      [145, 174, 0.6],
+      [236, 265, 0.6],
+      [115, 144, 0.35],
+      [266, 295, 0.35]
     ],
     "attenuation_default": 0.2,
     "ideal_tide": {
@@ -512,7 +512,7 @@
       "preferred_trend": "ANY"
     },
     "tide_datum_offset": 0.7,
-    "_nota": "facing e posição estimados: o pico não existe no Waves, a posição veio do OSM (foz do rio) e o litoral ali dá 226-252°; a baía abre para o sul"
+    "_nota": "facing medido em 16/12/2026 pelo OSM: eixo da faixa de areia da Praia de Boiçucanga (relation 4812923, 1,7 km) dá 205°; a praia é curva, então é a orientação média da baía (confiança média). Posição: foz do rio, a 120 m da areia"
   },
   "maresias": {
     "name": "Maresias",
@@ -544,15 +544,15 @@
     "lat": -23.8027,
     "lon": -45.5555,
     "tz": "America/Sao_Paulo",
-    "facing": 200,
+    "facing": 243,
     "min_surfable_m": 0.4,
     "height_factor": 1.0,
     "directional_attenuation": [
-      [170, 230, 0.85],
-      [140, 169, 0.6],
-      [231, 260, 0.6],
-      [110, 139, 0.35],
-      [261, 290, 0.35]
+      [213, 273, 0.85],
+      [183, 212, 0.6],
+      [274, 303, 0.6],
+      [153, 182, 0.35],
+      [304, 333, 0.35]
     ],
     "attenuation_default": 0.2,
     "ideal_tide": {
@@ -561,7 +561,7 @@
       "preferred_trend": "ANY"
     },
     "tide_datum_offset": 0.7,
-    "_nota": "facing estimado: OSM dá 233-262° (canto da praia); conferir no mapa"
+    "_nota": "facing medido em 16/12/2026 pelo OSM: eixo da faixa de areia da Praia de Paúba (relation 9678518, 540 m) dá 243°, de acordo com a costa local (233-262°); praia curta e curva (confiança média)"
   },
   "guaeca": {
     "name": "Guaecá",

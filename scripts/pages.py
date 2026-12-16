@@ -34,13 +34,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts import build_index  # noqa: E402
 
-SPOT_FILES = ("forecast.json", "forecast.png", "forecast.bmp", "forecast.bin",
-              "forecast_14d.png", "forecast_14d.bmp", "forecast_14d.bin",
-              "weather.png", "weather.bmp", "weather.bin")
+SPOT_FILES = ("forecast.json", "forecast.png", "forecast.bin",
+              "forecast_14d.png", "forecast_14d.bin",
+              "weather.png", "weather.bin")
 HISTORY_DIR = "history"
 HISTORY_INDEX = f"{HISTORY_DIR}/index.json"
 HISTORY_NAME = re.compile(r"^forecasts_\d{4}-\d{2}\.jsonl$")  # the only names we ever write
-RESTORE_WORKERS = 8  # spot files are independent: ~30 spots x 10 files in parallel
+RESTORE_WORKERS = 8  # spot files are independent: ~30 spots x 7 files in parallel
 DOWNLOAD_TRIES = 3   # a transient 5xx/429/timeout from Pages is retried before it counts
 DOWNLOAD_BACKOFF_S = 2.0
 SPOTS_INDEX = "spots_index.json"
@@ -183,20 +183,45 @@ def _load(path: Path) -> dict | None:
         return None
 
 
+def _hour_key(line: str):
+    """(spot, clock hour of the run) of a history line, or the line itself if unreadable
+    (kept as is: never drop data we don't understand)."""
+    try:
+        row = json.loads(line)
+        return (row["spot"], int(row["run"]) // 3600)
+    except (ValueError, KeyError, TypeError):
+        return line
+
+
 def append_history(outdir: Path, keys: list[str], run_start: int, now: datetime) -> list[str]:
-    """Append a line for each spot fetched in this run (updated_ts >= run_start)."""
+    """Add a line for each spot fetched in this run (updated_ts >= run_start), keeping at
+    most one line per spot and clock hour: the newest. A second run in the same hour (late
+    GitHub schedule after the watchdog's dispatch) replaced the first one on Pages, and
+    obs_match looks for the last forecast published before each observation. Older
+    duplicates already in the file are removed the same way."""
     month = now.astimezone(ZoneInfo(TZ)).strftime("%Y-%m")
     name = f"forecasts_{month}.jsonl"
     path = outdir / HISTORY_DIR / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    appended = []
-    with path.open("a", encoding="utf-8") as f:
-        for key in keys:
-            fc = _load(outdir / key / "forecast.json")
-            if fc and (fc.get("updated_ts") or 0) >= run_start:
-                f.write(json.dumps(history_line(key, fc, int(now.timestamp())),
-                                   ensure_ascii=False, separators=(",", ":")) + "\n")
-                appended.append(key)
+    try:
+        old = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    except OSError:
+        old = []
+    new, appended = [], []
+    for key in keys:
+        fc = _load(outdir / key / "forecast.json")
+        if fc and (fc.get("updated_ts") or 0) >= run_start:
+            new.append(json.dumps(history_line(key, fc, int(now.timestamp())),
+                                  ensure_ascii=False, separators=(",", ":")))
+            appended.append(key)
+    rows: dict = {}  # insertion order = time order; a newer line of the same hour wins
+    for ln in old + new:
+        k = _hour_key(ln)
+        rows.pop(k, None)
+        rows[k] = ln
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(ln + "\n" for ln in rows.values()), encoding="utf-8")
+    tmp.replace(path)
     index = _load(outdir / HISTORY_INDEX) or {}
     files = sorted(set(index.get("files", [])) | {name})
     (outdir / HISTORY_INDEX).write_text(json.dumps({

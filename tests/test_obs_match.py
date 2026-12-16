@@ -111,3 +111,8 @@ def test_real_log_has_the_new_columns():
     rows = M.read_log(M.LOG)
     assert rows and list(rows[0]) == M.COLS
     assert all(r["pred_run"] for r in rows)
+
+
+def test_obs_ts_without_offset_is_sao_paulo_time():
+    from scripts.obs_match import obs_ts
+    assert obs_ts({"obs_local": "2026-12-14T05:00"}) == obs_ts({"obs_local": "2026-12-14T05:00-03:00"})

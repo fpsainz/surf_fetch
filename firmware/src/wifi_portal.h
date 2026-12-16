@@ -24,6 +24,9 @@ struct PortalHooks {
   void (*showInstructions)(const char *apSsid, const char *apPass);
   // Chamado a cada volta do laço: renova prazos/watchdog. Devolve false para cancelar.
   bool (*tick)();
+  // Diagnóstico da placa para o rodapé da página (texto simples, uma informação por
+  // linha; o portal escapa o HTML). nullptr = sem diagnóstico.
+  String (*diagnostics)();
 };
 
 enum PortalResult { PORTAL_SAVED, PORTAL_TIMEOUT, PORTAL_CANCELLED };

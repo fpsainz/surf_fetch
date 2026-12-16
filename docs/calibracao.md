@@ -25,6 +25,15 @@ vídeo do @rubunhodomaluf, e só então ajustar `spots.json`.
 **Não mude os parâmetros de `spots.json`** até haver 10–15 observações, com marés e swells
 variados, e o usuário der o OK. Um dia só é anedota.
 
+## Plano depois das 10–15 observações (decidido em 2026-12-16)
+
+O histórico de observações continua crescendo, sem prazo para parar: quanto mais longo e
+variado (marés, swells, ventos, estações), melhor. Com 15 observações, registrar a variação
+entre o previsto e o visto em cada condição (erro de altura, de nota e de melhor janela) e
+ajustar os parâmetros pela estatística dessas variações, para a previsão refletir a realidade.
+Um script de avaliação (ainda a criar) fará essa conta a cada lote; os ajustes continuam dependendo do OK do
+usuário.
+
 ## Hipóteses em aberto (5 observações, 2026-12-15)
 
 - Os modelos globais subestimam a brisa marinha das tardes de verão: o METAR deu SE 6–9 kt e

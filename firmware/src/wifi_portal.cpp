@@ -128,6 +128,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:700;padding:13px;bord
  border-radius:50%;animation:s 1s linear infinite;vertical-align:-3px;margin-right:8px}
 @keyframes s{to{transform:rotate(360deg)}}
 footer{color:#777;font-size:12px;text-align:center}
+details{text-align:left;margin:0 0 10px}
+summary{cursor:pointer;text-align:center}
+details p{margin:6px 0 0;line-height:1.5}
 )CSS";
 
 String head(const char *title, int refreshS = 0) {
@@ -143,8 +146,23 @@ String head(const char *title, int refreshS = 0) {
   return h;
 }
 
+static String (*diagFn)() = nullptr;
+
 String tail() {
-  return F("<footer>A rede da placa desliga sozinha após 5 min sem uso.</footer></main></body></html>");
+  String h = F("<footer>");
+  if (diagFn) {
+    String d = diagFn(), lines;
+    int from = 0;
+    while (from < (int)d.length()) {
+      int nl = d.indexOf('\n', from);
+      if (nl < 0) nl = d.length();
+      if (lines.length()) lines += F("<br>");
+      lines += esc(d.substring(from, nl));
+      from = nl + 1;
+    }
+    h += "<details><summary>Diagnóstico da placa</summary><p>" + lines + "</p></details>";
+  }
+  return h + F("A rede da placa desliga sozinha após 5 min sem uso.</footer></main></body></html>");
 }
 
 // Lista dos 30 picos, agrupada por região, com `selected` no atual.
@@ -488,6 +506,7 @@ PortalResult runWifiPortal(const PortalHooks &hooks, const String &current) {
   Serial.printf("Portal: rede %s, senha %s, http://%s/\n", apSsid.c_str(), apPass.c_str(),
                 AP_IP.toString().c_str());
 
+  diagFn = hooks.diagnostics;
   hooks.showInstructions(apSsid.c_str(), apPass.c_str());
   lastActivity = millis();
 

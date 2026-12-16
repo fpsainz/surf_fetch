@@ -89,6 +89,13 @@ a senha em branco para mudar só o painel. A escolha fica na NVS (namespace `pan
 novo. A lista dos picos é gerada do `spots.json` por `tools/make_spots_list.py`
 (`src/spots_list.h`); rode de novo ao incluir ou renomear um pico.
 
+**Diagnóstico da placa no portal** (16/12/2026): no rodapé da página de configuração, o
+bloco recolhível "Diagnóstico da placa" mostra a data do firmware, a última atualização (e se
+deu certo), o sinal do Wi-Fi da última conexão, a bateria (quando há o divisor no IO9) e a
+última falha (travamento, watchdog ou queda de tensão, com a hora). Serve para conferir a
+saúde da placa sem o cabo USB. O sinal só é gravado na NVS quando muda 3 dBm ou mais, e a
+falha só quando acontece.
+
 **Troca automática das telas:** de dia, das **5h30 às 21h59**, a tela muda sozinha a cada
 **30 min** (padrão; 10, 15, 20, 30 min ou 1 h no celular), contados a partir das 5h30, na ordem
 Surf hoje → Surf 14 dias → Tempo. A tela de cada troca vem do relógio
@@ -96,8 +103,10 @@ Surf hoje → Surf 14 dias → Tempo. A tela de cada troca vem do relógio
 das 22h às 5h30, fica a Surf hoje**: às 22h ela volta e cada troca da noite a mantém (o
 gráfico dela anda com a hora, então de madrugada já mostra a manhã seguinte). Só as 3 telas
 do pico atual giram; o pico só muda pelo clique. Os botões não pausam a rotação: na próxima
-troca ela segue o relógio. Cada troca é um full refresh, que também conta como a limpeza
-anti-ghosting de 60 min. A regra fica em `src/rotation.h` e é testada no PC
+troca ela segue o relógio. A placa guarda (na RAM do RTC) qual foi a última troca aplicada e
+troca sempre que o relógio já passou para a seguinte: um despertar atrasado do RTC ou uma
+janela de cliques bem na virada não perdem a troca. Cada troca é um full refresh, que também
+conta como a limpeza anti-ghosting de 60 min. A regra fica em `src/rotation.h` e é testada no PC
 (`pytest tests/test_firmware_freshness.py`).
 
 **Quando a placa baixa:** 18 vezes por dia, às `HH:25` das horas em que a Action publica
@@ -128,6 +137,10 @@ Na tela principal (`forecast.bin`), o Python deixa em branco a área direita do 
 - **Partial refresh a cada 1 minuto** (ou a cada 5 min, conforme o relógio escolhido no celular; sem relógio, só nas trocas de tela e nas buscas): o ESP32 dorme em **Deep Sleep** alinhado à virada exata do minuto (`secondsToNextWake()`), acorda usando só o RTC interno (sem ligar Wi-Fi nem baixar o `forecast.bin`) e atualiza apenas a área do relógio/status (`x=576..792, y=0..48`) via refresh diferencial parcial (~420 ms de painel; ~1,1 s acordado no total, medido em 16/12/2026), sem piscar o restante da tela.
 - **Full refresh completo (`792x272`):** executado automaticamente sempre que uma nova previsão é baixada (nos horários `HH:25` em `UPDATE_HOURS` com GET condicional `If-None-Match`; veja a publicação atrasada abaixo), ao trocar de pico/tela pelo botão, pelo portal ou pela rotação automática, no clique longo, ou periodicamente a cada **60 minutos** para eliminar qualquer ghosting acumulado (não no modo sem relógio, que quase não faz parciais).
 - **Cache na flash (LittleFS) + economia de rádio:** cada uma das 6 telas fica salva com seu ETag e o `Last-Modified`; em caso de falha da sincronização (Wi-Fi, TLS ou HTTP), há backoff de 15 min enquanto o relógio segue rodando pelo RTC interno.
+- **Outras telas no mesmo Wi-Fi:** depois de baixar a tela atual, a placa confere também as
+  outras 5 (os 2 picos) que estiverem vencidas, para a troca e o clique usarem o cache. Isso
+  só acontece se o download da tela atual deu certo, para na primeira falha e não passa de
+  20 s no total (`PREFETCH_BUDGET_MS`): com o Pages lento, o rádio não fica ~1 min ligado.
 - **Publicação atrasada:** a Action começa às `HH:15`, mas o cron do GitHub pode atrasar e o CDN do Pages guarda o arquivo por ~10 min. Se às `HH:25` a cópia ainda tem `Last-Modified` anterior às `HH:15` (é a da hora anterior), o firmware confere de novo às `HH:40` e às `HH:55` (GET condicional; o relógio já acorda todo minuto, e as outras telas acordam nesses horários). Se nem às `HH:55` chegar, espera o próximo `HH:25`. Sem `Last-Modified` na resposta, vale o comportamento antigo (uma conferência por horário). A lógica fica em `src/freshness.h` e é testada no PC: `pytest tests/test_firmware_freshness.py`.
 - O canal e o BSSID do roteador ficam na memória RTC (reconexão rápida), e o painel é desligado (`GPIO 7` em `LOW`) durante todo o Deep Sleep.
 

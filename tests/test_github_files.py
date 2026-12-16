@@ -55,7 +55,16 @@ def test_workflow_shape():
     assert cache["with"]["path"] == "~/.cache/ms-playwright" and "playwright.outputs.version" in cache["with"]["key"]
     assert "templates/**" in on["push"]["paths"] and "fonts/**" in on["push"]["paths"]
     assert w["jobs"]["deploy"]["needs"] == "build"
+    # late scheduled runs whose slot was already published stop at the gate (watchdog)
+    gate = w["jobs"]["gate"]
+    assert gate["permissions"] == {"contents": "read"}
+    assert any("schedule_gate.py" in s.get("run", "") for s in gate["steps"])
+    assert w["jobs"]["build"]["needs"] == "gate"
+    assert "!cancelled()" in w["jobs"]["build"]["if"] and "skip != 'true'" in w["jobs"]["build"]["if"]
     assert w["jobs"]["deploy"]["steps"][0]["uses"].startswith("actions/deploy-pages@")
+    # nothing fetched: published (old data + status) but the run fails, so the watchdog retries
+    assert w["jobs"]["build"]["outputs"]["fresh"] == "${{ steps.fresh.outputs.count }}"
+    assert w["jobs"]["deploy"]["steps"][-1]["if"] == "needs.build.outputs.fresh == '0'"
 
 
 def test_issue_form():

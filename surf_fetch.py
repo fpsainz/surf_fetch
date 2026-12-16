@@ -8,7 +8,7 @@ Examples:
   python surf_fetch.py --spot "Itamambuca"      # unknown name: Surfline search
   python surf_fetch.py --spot-id 5842041f4e65fad6a7708efa --name Quebra-Mar
   python surf_fetch.py --provider openmeteo --lat -23.97 --lon -46.33 --facing 165
-  python surf_fetch.py --render                 # also write PNG/BMP/BIN frames (792x272, HTML engine)
+  python surf_fetch.py --render                 # also write PNG/BIN frames (792x272, HTML engine)
   python surf_fetch.py --render --save-html     # ...plus the HTML of each screen, to tweak the CSS
   python surf_fetch.py --render --engine pillow # 792x272 drawn by Pillow (no browser)
   python surf_fetch.py --render --size 400x300  # classic layout for other panels (Pillow)
@@ -204,7 +204,7 @@ def parse_args(argv=None):
     p.add_argument("--out", type=Path,
                    help="output JSON path (default output/<spot-key>/forecast.json); "
                         "frames are written next to it")
-    p.add_argument("--render", action="store_true", help="also write 1-bit PNG/BMP/BIN frame")
+    p.add_argument("--render", action="store_true", help="also write 1-bit PNG/BIN frames")
     p.add_argument("--size", default="792x272",
                    help="e-ink resolution WxH (default 792x272, CrowPanel 5.79\")")
     p.add_argument("--engine", choices=["html", "pillow"], default="html",

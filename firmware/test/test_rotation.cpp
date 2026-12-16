@@ -30,6 +30,30 @@ static void test_default_30_min_from_5h30() {
   CHECK_EQ(screenAt(21, 30, 30, N), 32 % 3);
 }
 
+// A chave muda exatamente nos minutos de troca, e a tela dela é a de screenAt().
+static void test_turn_key_matches_screen_at() {
+  const int everies[] = {10, 15, 20, 30, 60};
+  for (int every : everies) {
+    int prev = rotation::turnKey(23, 59, every);
+    for (int t = 0; t < 24 * 60; t++) {
+      const int h = t / 60, m = t % 60;
+      const int k = rotation::turnKey(h, m, every);
+      const int s = screenAt(h, m, every, N);
+      CHECK_EQ(k != prev, s >= 0);  // muda só numa troca
+      if (s >= 0) CHECK_EQ(rotation::screenOfKey(k, N), s);
+      prev = k;
+    }
+  }
+}
+
+static void test_late_wake_still_turns() {
+  // acordou às 10h31 em vez de 10h30: a chave já é a da troca das 10h30 (14 dias)
+  CHECK_EQ(rotation::turnKey(10, 31, 30), rotation::turnKey(10, 30, 30));
+  CHECK_EQ(rotation::screenOfKey(rotation::turnKey(10, 31, 30), N), 1);
+  CHECK_EQ(rotation::screenOfKey(rotation::turnKey(23, 10, 30), N), 0);  // noite: Surf hoje
+  CHECK_EQ(rotation::turnKey(22, 0, 60) != rotation::turnKey(21, 59, 60), true);  // 22h é troca
+}
+
 static void test_other_intervals() {
   CHECK_EQ(screenAt(5, 40, 10, N), 1);
   CHECK_EQ(screenAt(5, 50, 20, N), 1);
@@ -108,6 +132,8 @@ static void test_bad_input() {
 
 int main() {
   test_default_30_min_from_5h30();
+  test_turn_key_matches_screen_at();
+  test_late_wake_still_turns();
   test_other_intervals();
   test_download_minute_is_never_a_turn();
   test_night_shows_surf_hoje();

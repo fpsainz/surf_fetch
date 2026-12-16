@@ -2,7 +2,6 @@
 
 Outputs:
   forecast.png  - 1-bit PNG (preview / easy to inspect on GitHub)
-  forecast.bmp  - 1-bit BMP
   forecast.bin  - raw framebuffer: 1 bit per pixel, row-major, MSB first,
                   rows padded to whole bytes, bit 1 = BLACK. For the default
                   792x272 (CrowPanel 5.79") it's exactly 26928 bytes (99 per row);
@@ -888,8 +887,10 @@ def to_bin(img: Image.Image) -> bytes:
 
 def save_all(img: Image.Image, outdir: Path, stem: str = "forecast") -> list[Path]:
     outdir.mkdir(parents=True, exist_ok=True)
-    paths = [outdir / f"{stem}.png", outdir / f"{stem}.bmp", outdir / f"{stem}.bin"]
+    """PNG (to look at in a browser) and BIN (what the CrowPanel downloads). The BMP copy
+    was dropped on 2026-12-16: nothing used it and it made every run restore and publish
+    ~90 extra files."""
+    paths = [outdir / f"{stem}.png", outdir / f"{stem}.bin"]
     img.save(paths[0], optimize=True)
-    img.save(paths[1])
-    paths[2].write_bytes(to_bin(img))
+    paths[1].write_bytes(to_bin(img))
     return paths

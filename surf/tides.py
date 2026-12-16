@@ -154,8 +154,12 @@ def extremes(t0: int, t1: int, anomaly=None, **kw) -> list[dict]:
 
 
 def hourly_anomaly(points: list[tuple[int, float]]):
-    """Linear interpolation of (ts, metres) points; 0 outside / when empty."""
-    pts = sorted(points)
+    """Linear interpolation of (ts, metres) points, held flat beyond the first/last point;
+    0 when empty. Repeated timestamps keep their first value (no division by zero)."""
+    pts = []
+    for t, v in sorted(points):
+        if not pts or t != pts[-1][0]:
+            pts.append((t, v))
 
     def f(ts):
         if not pts or ts <= pts[0][0]:

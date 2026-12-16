@@ -178,6 +178,27 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
   lado perdeu na crítica (barras espremidas, eixos separados, faixa de tempo repetindo a tela
   Tempo). Falta o usuário aprovar e decidir se entra como 4ª tela ou no lugar de outra.
 
+- **2026-12-16 · Respostas à análise do projeto:**
+  - **Memória da placa:** sem cartão micro-SD. As gravações na memória interna ficam muito
+    abaixo do limite de desgaste ("não vai dar problema enquanto eu estiver usando").
+  - **Dependabot para pacotes Python: não.** "O risco de segurança é baixo e a vantagem
+    também é baixa, sendo assim manter como está."
+  - **Arquivos `.bmp` removidos** ("acredito que deixar a execução mais rápida seja
+    melhor"). Nada usava esses arquivos. Se outra tela e-ink precisar, dá para gerá-los do
+    `.png`. Não havia risco de cota: o Open-Meteo conta locais, não imagens.
+  - **Calibração com histórico longo:** depois das 15 observações, registrar as variações
+    entre o previsto e o visto e ajustar a estatística delas para a previsão refletir a
+    realidade. Plano em `calibracao.md`.
+  - **Orientação dos 4 picos estimados medida** ("faça essa orientação"; OK do usuário para
+    mexer só no `facing` deles em `spots.json`): Astúrias 150→95°, Camburi 185→175°,
+    Boiçucanga 190→205°, Paúba 200→243°, pelo eixo da faixa de areia no OSM. A atenuação
+    do swell foi recentrada no mesmo molde dos outros picos.
+  - **Diagnóstico da placa no portal** ("parece ser uma boa melhoria").
+  - **Ferramentas de vídeo** corrigidas. O processo continua: rodar e depois o usuário
+    apaga o vídeo.
+  - Linhas duplicadas do histórico: a mais recente de cada pico e hora fica, e as antigas
+    são apagadas na próxima publicação.
+
 ## Telas: princípios
 
 - **2026-12-15 · As 3 primeiras rodadas de propostas foram recusadas** ("nenhuma está

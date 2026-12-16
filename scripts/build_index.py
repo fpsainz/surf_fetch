@@ -13,9 +13,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ("forecast.json", "forecast.bin", "forecast.png", "forecast.bmp",
-         "forecast_14d.bin", "forecast_14d.png", "forecast_14d.bmp",
-         "weather.bin", "weather.png", "weather.bmp")
+FILES = ("forecast.json", "forecast.bin", "forecast.png",
+         "forecast_14d.bin", "forecast_14d.png",
+         "weather.bin", "weather.png")
 SCREENS = (("forecast", "Surf hoje"), ("forecast_14d", "Surf 14 dias"), ("weather", "Tempo"))
 
 CSS = """

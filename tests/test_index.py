@@ -1,5 +1,4 @@
 import json
-import shutil
 
 from scripts import build_index
 from tests.helpers import ROOT

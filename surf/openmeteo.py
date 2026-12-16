@@ -247,7 +247,7 @@ def parse_weather(weather: dict) -> dict:
     rh, uv = _pick(hourly, "relative_humidity_2m"), _pick(hourly, "uv_index")
     pp, feels = _pick(hourly, "precipitation_probability"), _pick(hourly, "apparent_temperature")
     hours = {}
-    if temp or code or rh or uv or pp:
+    if temp or code or rh or uv or pp or feels:
         for i, t in enumerate(ts):
             hours[t] = {"temp": _blend_at(temp, i), "code": _blend_at(code, i, categorical=True),
                         "rh": _blend_at(rh, i), "uv": _blend_at(uv, i), "pp": _blend_at(pp, i),

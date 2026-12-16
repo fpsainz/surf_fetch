@@ -1,6 +1,6 @@
 import json
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -83,11 +83,40 @@ def test_finalize_appends_fresh_spots_only(tmp_path):
 
 def test_history_accumulates_across_runs(tmp_path):
     for i in range(3):
-        write_fc(tmp_path, "quebra-mar", RUN + 30 + i)
-        write_fc(tmp_path, "morro-do-maluf", RUN + 30 + i)
-        pages.finalize(tmp_path, SPOTS, RUN + i, NOW)
+        write_fc(tmp_path, "quebra-mar", RUN + 30 + i * 3600)
+        write_fc(tmp_path, "morro-do-maluf", RUN + 30 + i * 3600)
+        pages.finalize(tmp_path, SPOTS, RUN + i * 3600, NOW + timedelta(hours=i))
     lines = (tmp_path / "history/forecasts_2026-12.jsonl").read_text().splitlines()
     assert len(lines) == 6
+
+
+def test_history_one_line_per_spot_and_hour(tmp_path):
+    """Watchdog dispatch + late GitHub schedule in the same hour: no duplicate lines."""
+    for i in range(2):
+        write_fc(tmp_path, "quebra-mar", RUN + 30 + i * 600)
+        write_fc(tmp_path, "morro-do-maluf", RUN + 30 + i * 600)
+        pages.finalize(tmp_path, SPOTS, RUN + i * 600, NOW + timedelta(minutes=10 * i))
+    hist = tmp_path / "history/forecasts_2026-12.jsonl"
+    rows = [json.loads(ln) for ln in hist.read_text().splitlines()]
+    assert sorted(r["spot"] for r in rows) == ["morro-do-maluf", "quebra-mar"]
+    # the newest of the hour stays: it is the one that was live on Pages afterwards
+    assert {r["run"] for r in rows} == {int((NOW + timedelta(minutes=10)).timestamp())}
+
+
+def test_history_cleans_old_duplicates_and_keeps_unreadable_lines(tmp_path):
+    hist = tmp_path / "history/forecasts_2026-12.jsonl"
+    hist.parent.mkdir(parents=True)
+    old = int(NOW.timestamp()) - 3 * 3600
+    hist.write_text("\n".join([json.dumps({"spot": "quebra-mar", "run": old}),
+                               json.dumps({"spot": "quebra-mar", "run": old + 900}),
+                               "not json"]) + "\n")
+    write_fc(tmp_path, "quebra-mar", RUN + 30)
+    write_fc(tmp_path, "morro-do-maluf", RUN + 30)
+    pages.finalize(tmp_path, SPOTS, RUN, NOW)
+    lines = hist.read_text().splitlines()
+    assert "not json" in lines
+    runs = [json.loads(ln)["run"] for ln in lines if ln != "not json" and json.loads(ln)["spot"] == "quebra-mar"]
+    assert runs == [old + 900, int(NOW.timestamp())]
 
 
 def test_status_counts_consecutive_failures_and_staleness(tmp_path):

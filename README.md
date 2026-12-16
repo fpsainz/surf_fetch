@@ -14,7 +14,7 @@ GitHub Actions (1h de dia / 3h de madrugada)
         Open-Meteo MFWAM+WW3 / ECMWF+GFS ────┐
         METAR SBST (vento ao vivo, ≤90 min) ─┼─> quality ─> output/<pico>/forecast.json (~4 KB)
         Maré harmônica Santos (FEMAR) ───────┤                              forecast.bin, forecast_14d.bin, weather.bin (26 928 B cada)
-        (Surfline só manual, via CLI) ·······┘                              forecast.png/.bmp
+        (Surfline só manual, via CLI) ·······┘                              forecast.png, forecast_14d.png, weather.png (para ver no navegador)
   └─> status.json + history/forecasts_AAAA-MM.jsonl
   └─> GitHub Pages ──HTTP──> ESP32 (deep sleep)
 ```
@@ -56,7 +56,7 @@ antialiasing do texto pode variar um pouco entre máquinas:
 UPDATE_GOLDEN=1 .venv/bin/python -m pytest -q tests/test_render_html.py   # tests/fixtures/html/*.png
 ```
 
-Cada pico grava em `output/<chave>/` (`forecast.json`, `.png`, `.bmp`, `.bin`).
+Cada pico grava em `output/<chave>/` (`forecast.json`, `.png`, `.bin`).
 `--out` muda o caminho do JSON quando se roda um pico só.
 
 Códigos de saída: `0` = ok, `1` = algum pico ficou sem nenhum provedor (o `forecast.json`
@@ -686,6 +686,12 @@ PR. `tests/test_github_files.py` recusa um `uses:` sem hash de 40 caracteres.
   cron foi publicado e, se não foi, dispara o workflow (`workflow_dispatch`) com um GitHub
   App. Ele também reativa o workflow desativado por inatividade e pode avisar no celular
   (ntfy). Plano gratuito.
+- **Porta das execuções agendadas** (job `gate`, `scripts/schedule_gate.py`): uma execução
+  do `schedule` que chega atrasada, depois que o horário dela já foi publicado (pelo
+  watchdog, por exemplo), para no começo, sem coletar nem publicar. Isso evita a segunda
+  coleta na mesma hora (cota do Open-Meteo e linhas repetidas no histórico). Execuções
+  manuais, de push e do watchdog sempre rodam. Na dúvida (sem `status.json`, cron
+  estranho), roda; e se a própria porta falhar, a coleta roda do mesmo jeito.
 - São 18 execuções por dia. Com 30 picos, a coleta no Open-Meteo leva ~5 s (2 lotes) e o
   motor + 90 telas ~22 s. O repositório é público, então os minutos do Actions são
   gratuitos.
@@ -796,7 +802,7 @@ https://<usuario>.github.io/<repo>/<pico>/forecast.json          dados (schema v
 https://<usuario>.github.io/<repo>/<pico>/forecast.bin           tela Hoje, 792x272 1bpp (26 928 bytes)
 https://<usuario>.github.io/<repo>/<pico>/forecast_14d.bin       tela surf 14 dias, 792x272 1bpp (26 928 bytes)
 https://<usuario>.github.io/<repo>/<pico>/weather.bin            tela tempo, 792x272 1bpp (26 928 bytes)
-https://<usuario>.github.io/<repo>/<pico>/{forecast,forecast_14d,weather}.png|.bmp  imagens das telas
+https://<usuario>.github.io/<repo>/<pico>/{forecast,forecast_14d,weather}.png  imagens das telas (o `.bin` é o que o aparelho baixa)
 https://<usuario>.github.io/<repo>/status.json                    saúde da coleta
 https://<usuario>.github.io/<repo>/spots_index.json               lista dos picos: [{slug, name, region}]
 https://<usuario>.github.io/<repo>/history/index.json             meses disponíveis + colunas
@@ -922,7 +928,7 @@ surf/quality.py      motor de qualidade: altura efetiva, energia, limpeza, nota,
 surf/tides.py        maré harmônica de Santos (Torre Grande/FEMAR) + barômetro inverso
 surf/metar.py        vento real SBST com trava de frescor
 surf/sun.py          nascer/pôr do sol por lat/lon (janela diurna dos melhores horários)
-surf/render.py       telas 1-bit PNG/BMP/BIN (Pillow): layout clássico e fallback das telas 792x272;
+surf/render.py       telas 1-bit PNG/BIN (Pillow): layout clássico e fallback das telas 792x272;
                      to_bin/save_all comuns aos dois motores
 surf/render_html.py  telas 792x272 em HTML/CSS/SVG via Playwright (Chromium headless), limiar 1-bit
 templates/           base.html + screens.css das 3 telas panorâmicas

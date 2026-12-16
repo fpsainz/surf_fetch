@@ -29,9 +29,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A late `schedule` run (GitHub delays them up to ~1 h) whose slot was already published,
+  # e.g. by the Cloudflare watchdog's workflow_dispatch (cloudflare/watchdog/), stops here:
+  # no second fetch in the same hour (Open-Meteo quota, duplicate history lines).
+  # Manual, push and watchdog runs always go through.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/schedule_gate.py
+          sparse-checkout-cone-mode: false
+
+      - id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+          STATUS_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/status.json
+        run: python3 scripts/schedule_gate.py >> "$GITHUB_OUTPUT"
+
   build:
+    needs: gate
+    # A failed gate must not block the forecast: only an explicit skip=true stops it.
+    if: ${{ !cancelled() && needs.gate.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      fresh: ${{ steps.fresh.outputs.count }}
     permissions:
       contents: read
       pages: read   # actions/configure-pages reads the site's base_url from the Pages API
@@ -93,12 +123,18 @@ jobs:
       - name: History, status.json and index.html
         run: python scripts/pages.py finalize --run-start "$RUN_START"
 
+      - name: Count spots fetched in this run
+        id: fresh
+        run: python -c "import json; s = json.load(open('output/status.json')); print('count=%d' % sum(v['ok_this_run'] for v in s['spots'].values()))" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:
           path: output
 
   deploy:
     needs: build
+    # publishes whenever build succeeded, even if the gate job itself failed
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -109,3 +145,11 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
+
+      # The restored files and the new status.json are published above. If no spot was
+      # fetched (Open-Meteo down), the run still fails, so the watchdog retries and alerts.
+      - name: Fail when no spot was fetched
+        if: needs.build.outputs.fresh == '0'
+        run: |
+          echo "::error::no spot was fetched in this run (see status.json)"
+          exit 1
