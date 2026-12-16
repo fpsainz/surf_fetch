@@ -1,0 +1,18 @@
+# Cloudflare Worker that makes sure the hourly "Update forecast" run happens.
+# Setup and secrets: README.md in this folder. Never put the App key here.
+name = "surf-fetch-watchdog"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false   # no public URL: the Worker only runs on its cron
+
+[triggers]
+# 3 min after the workflow's :15 slot (the device fetches at :25), then retries.
+crons = ["3,18,33,48 * * * *"]
+
+[vars]
+REPO = "fpsainz/surf_fetch"
+WORKFLOW = "update_forecast.yml"
+BRANCH = "main"
+
+[observability]
+enabled = true

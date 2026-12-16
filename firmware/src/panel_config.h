@@ -14,7 +14,7 @@ struct PanelConfig {
   String spot[2] = {"quebra-mar", "morro-do-maluf"};  // padrão até a primeira escolha
   int everyMin = rotation::DEFAULT_EVERY_MIN;
   ClockMode clock = CLOCK_EVERY_MINUTE;
-  bool nightEvery5 = false;  // com o relógio a cada minuto: de 5 em 5 min das 22h às 5h30
+  bool nightEvery5 = true;   // com o relógio a cada minuto: de 5 em 5 min das 22h às 5h30 (padrão desde 16/12)
 };
 
 // Índice do pico em ALL_SPOTS, ou -1 se a chave não existe (pico removido do spots.json).

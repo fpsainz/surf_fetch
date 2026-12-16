@@ -1428,7 +1428,7 @@ void setup() {
     case ESP_SLEEP_WAKEUP_TIMER:
       if (isClockScreen()) {
         alignToMinuteBoundary();
-        applyRotation();                 // troca de tela nas viradas de 15 min (6h..21h)
+        applyRotation();                 // troca de tela no intervalo escolhido (rotation.h)
         showCurrent(CLOCK_TICK, false);  // partial no relógio; Wi-Fi só quando vence o slot
       } else {
         showCurrent(REVALIDATE, false);  // GET condicional; 304 não toca no painel
@@ -1449,6 +1449,9 @@ void setup() {
     }
 
     default:  // ligou, reset ou upload: mostra a tela atual e aceita cliques
+      LOG("Painel: %s + %s, troca %d min, relogio %d%s\n", panel.spot[0].c_str(),
+          panel.spot[1].c_str(), panel.everyMin, (int)panel.clock,
+          panel.nightEvery5 ? " (noite 5 min)" : "");
       if (!hasCreds || heldSinceBoot(PIN_EXIT, PORTAL_HOLD_MS)) runPortal();
       showCurrent(REVALIDATE, true);
       touchDeadline();

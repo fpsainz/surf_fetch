@@ -32,3 +32,9 @@ scrapy_surfline/*.csv
 
 # Claude Code: permissões locais da máquina
 .claude/settings.local.json
+
+# Cloudflare watchdog: dependências, estado local do wrangler e a chave do GitHub App
+cloudflare/watchdog/node_modules/
+cloudflare/watchdog/.wrangler/
+cloudflare/watchdog/.dev.vars
+*.pem

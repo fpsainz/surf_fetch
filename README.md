@@ -680,6 +680,12 @@ PR. `tests/test_github_files.py` recusa um `uses:` sem hash de 40 caracteres.
   volta do :10, então a coleta pega uma observação de ~15 min, bem dentro da trava de 90.
 - O GitHub pode atrasar agendamentos em horários de pico, e **desativa o cron após 60
   dias sem atividade no repositório** (um commit qualquer reativa).
+- **Watchdog na Cloudflare** ([`cloudflare/watchdog/`](cloudflare/watchdog/README.md)): o
+  agendamento do GitHub não é confiável (nos primeiros dias, 2 de ~21 execuções rodaram, com
+  45–65 min de atraso). Um Worker da Cloudflare confere a cada 15 min se o último horário do
+  cron foi publicado e, se não foi, dispara o workflow (`workflow_dispatch`) com um GitHub
+  App. Ele também reativa o workflow desativado por inatividade e pode avisar no celular
+  (ntfy). Plano gratuito.
 - São 18 execuções por dia. Com 30 picos, a coleta no Open-Meteo leva ~5 s (2 lotes) e o
   motor + 90 telas ~22 s. O repositório é público, então os minutos do Actions são
   gratuitos.

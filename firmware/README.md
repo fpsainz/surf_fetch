@@ -78,7 +78,9 @@ configuração (a mesma do Wi-Fi) tem o cartão **Painel**, com o Pico 1 e o Pic
 30 do `spots.json`), o intervalo da troca automática (10, 15, 20, 30 min ou 1 h) e o
 **relógio no canto**: a cada minuto, a cada 5 min ou sem relógio (o canto fica com a data, o
 Wi-Fi com a hora da última atualização e a bateria). Com o relógio a cada minuto, a chave
-**"De 5 em 5 min à noite (22h às 5h30)"** economiza bateria quando ninguém olha. Cada opção
+**"De 5 em 5 min à noite (22h às 5h30)"** economiza bateria quando ninguém olha (ligada por
+padrão desde 16/12/2026). Sem nada salvo, a página já abre com o padrão: Quebra-Mar e Morro do
+Maluf, troca a cada 30 min, relógio a cada minuto de dia e de 5 em 5 min à noite. Cada opção
 mostra quanto a bateria duraria com ela, e o total é recalculado no celular a cada escolha
 (`src/battery_model.h`: tempos acordado medidos no log serial, correntes estimadas, consumo
 dormindo suposto em 0,5 mA até haver uma medição). Com uma rede já salva, deixe-a escolhida e

@@ -39,6 +39,14 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
   previsão que estava publicada de fato (histórico do Pages), preenchidos por
   `scripts/obs_match.py`.
 
+- **2026-12-16 · Watchdog na Cloudflare com GitHub App** ("pode seguir com o Worker usando
+  GitHub App"). O `schedule` do GitHub perdeu ~90% das execuções nos primeiros dias. Um
+  Worker (cron `3,18,33,48`) dispara o Update forecast quando o horário não foi publicado,
+  reativa o workflow desativado por inatividade e avisa pelo ntfy (opcional). O agendamento
+  do GitHub continua ativo como segunda via. GitHub App em vez de token pessoal porque a
+  chave não vence e não pede manutenção. Código em `cloudflare/watchdog/`.
+  O minuto do cron do GitHub (:15) não mudou: mudar para :12 foi só sugerido.
+
 ## Firmware e aparelho
 
 - **2026-12-15 · Sincronização.** A busca é às HH:25, com nova checagem às :40 e :55 se o Pages
@@ -139,6 +147,36 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
 - **2026-12-15 · Bateria crítica sem Wi-Fi** (pedido: "execute as melhorias"): com ≤ 2 %
   (~3,45 V) a placa não liga o rádio, para não reiniciar por brownout e parar o relógio.
   Ver `firmware/README.md`.
+
+- **2026-12-16 · Configuração padrão do painel** ("vamos criar a configuração padrão, ela pode
+  vir prédefinida com default na interface de configuração do wifi"): picos Quebra-Mar e Morro
+  do Maluf, troca das telas a cada 30 min (5h30–21h59; à noite fica a Surf hoje), relógio a
+  cada minuto de dia e **de 5 em 5 min à noite** (a chave agora vem ligada). O portal abre com
+  esses valores. Vale para placas sem configuração salva pelo celular.
+- **2026-12-16 · Bateria no canto: adiada até a solda** ("a bateria que eu comprei so tem 2
+  fios ... melhor seguir somente com os novos padrões"). A placa não mede a bateria sem o
+  divisor no IO9 nem sabe que está carregando sem um fio do CHRG do TP4054 a um GPIO. Já
+  definido para quando houver a solda:
+  - Com bateria ≤ 5 %: o relógio some; o canto mostra o ícone de bateria precisando de recarga,
+    a data, o Wi-Fi e o "sync HH:MM". **As telas continuam trocando** a cada 30 min.
+  - ~~Ícone de bateria (carregando ou fraca) no lugar do dia da semana ("qua"), acima do
+    Wi-Fi.~~ Corrigido no mesmo dia, ver abaixo.
+  - **Correção (2026-12-16, com imagem marcada pelo usuário):** a primeira versão "não ficou
+    como deveria". No canto do firmware:
+    - **O dia da semana ("ter") sai** da linha da data, para abrir espaço (marcado em verde),
+      **só quando o ícone de bateria aparece** ("só quando o ícone da bateria aparecer"). Sem o
+      ícone, a data fica como hoje ("ter 15/12").
+    - **A bateria não aparece mais na linha de baixo**, depois do "sync HH:MM" (marcado em
+      vermelho). Essa linha fica só com Wi-Fi e "sync HH:MM".
+    - **A bateria vai para logo depois da data** ("15/12 ▭"), na mesma altura, na linha de cima.
+  - **Gerar uma imagem simulada para aprovação antes de implementar** ("gere uma imagem
+    simulando como fica a alteração para aprovanção antes de executar a alteração").
+
+- **2026-12-16 · Tela com os 2 picos ao mesmo tempo: em aberto** ("depois voltamos nessa
+  tela"). Proposta: duas faixas empilhadas (veredito, altura e melhor janela à esquerda; 16 h
+  de ondas à direita, com a mesma escala e o mesmo eixo de horas). A versão em colunas lado a
+  lado perdeu na crítica (barras espremidas, eixos separados, faixa de tempo repetindo a tela
+  Tempo). Falta o usuário aprovar e decidir se entra como 4ª tela ou no lugar de outra.
 
 ## Telas: princípios
 
