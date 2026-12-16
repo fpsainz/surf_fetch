@@ -77,3 +77,8 @@ def test_build_output_trims_and_formats():
     assert len(out["tides"]) == 4 and out["tides"][0]["type"] in ("CHEIA", "SECA")
     assert all(t["ts"] >= now.timestamp() for t in out["tides"])
     assert out["updated"].startswith("2026-12-14T16:28:00-03:00")
+
+
+def test_tide_extremes_short_series_is_empty():
+    assert model.tide_extremes([], []) == []
+    assert model.tide_extremes([0, 3600], [1.0, 1.2]) == []

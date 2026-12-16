@@ -38,7 +38,7 @@ Campos entre crases são do `forecast.json` (ver `tests/test_render_html.py::fc1
     curva horária `tide_24h` (25 valores a partir das 06h).
   - **Temperatura da água** — `water_c` (°C inteiro; temperatura da superfície do mar do
     Open-Meteo, modelo ECMWF, na hora mais próxima; `null` se faltar — esconda o item).
-  - Evolução do dia 06h–21h: altura hora a hora `day.h` (16, topo da faixa) e `day.lo` (base), vento hora a hora `day.w`
+  - Evolução em 16 h a partir do bloco atual (anda com o relógio): altura hora a hora `day.h` (16, topo da faixa) e `day.lo` (base), vento hora a hora `day.w`
     (kt), `day.wd` (graus, de onde vem) e `day.wt` (T/L/M = Terral/Lateral/Maral), nota por 3 h `day.s` (6),
     3 períodos manhã/tarde/fim de tarde `day.periods` (`lo`,`hi`,`s`,`p`,`c`,`w`,`wt`).
   - Alerta de swell (só swells com pico nos dias 8–14): etiqueta `⚠ SWELL QUA 23` ao lado de AGORA — `swell_alert`.

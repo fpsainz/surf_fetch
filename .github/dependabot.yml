@@ -1,0 +1,13 @@
+# Keeps the actions pinned by commit SHA (in .github/workflows) up to date: once a week it
+# opens a pull request that changes the SHA and the "# vX.Y.Z" comment together.
+# Nothing is merged on its own: the PRs wait for the user (decided 2026-12-15).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]

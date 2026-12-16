@@ -62,7 +62,10 @@
 #include <qrcode.h>  // gerador de QR do ESP-IDF (espressif/qrcode)
 
 #include "fonts_ui.h"  // Barlow Condensed (hora) e Inter (data/status), como nas telas
+#include "clock_mode.h"
 #include "freshness.h"
+#include "panel_config.h"
+#include "rotation.h"
 #include "wifi_portal.h"
 
 // Opcional: o jeito normal é configurar o Wi-Fi pelo celular (portal). Se existir, o
@@ -74,9 +77,11 @@
 // ---------------------------------------------------------------- configuração
 
 static const char *BASE_URL = "https://fpsainz.github.io/surf_fetch";
-static const char *SPOTS[] = {"quebra-mar", "morro-do-maluf"};
+// Os 2 picos vêm da página de configuração no celular (panel_config.h); o padrão é
+// Quebra-Mar e Morro do Maluf. O clique troca entre eles.
+constexpr int N_SPOTS = 2;
+static PanelConfig panel;
 static const char *SCREENS[] = {"forecast.bin", "forecast_14d.bin", "weather.bin"};
-constexpr int N_SPOTS = sizeof(SPOTS) / sizeof(SPOTS[0]);
 constexpr int N_SCREENS = sizeof(SCREENS) / sizeof(SCREENS[0]);
 
 static const char *TZ_INFO = "<-03>3";  // Brasília, sem horário de verão (POSIX: sinal invertido)
@@ -100,6 +105,9 @@ constexpr uint32_t MIN_GAP_AFTER_BUTTON_S = 60;
 constexpr uint32_t INTERACTIVE_IDLE_MS = 15000;  // janela para novos cliques após um botão
 constexpr uint32_t LONG_PRESS_MS = 2000;         // clique longo: força o download
 constexpr uint32_t PORTAL_HOLD_MS = 1000;        // EXIT segurado no boot: abre o portal
+// Troca automática das telas (5h30..21h59, a cada 10/20/30/60 min escolhidos no celular;
+// à noite fica a Surf hoje): regras em rotation.h. Cada troca é um full refresh (que também
+// conta como a limpeza anti-ghosting de 60 min).
 
 // Área reservada no canto superior direito de forecast.bin e forecast_14d.bin (x=576..792,
 // y=0..48): o Python a deixa em branco e o firmware desenha hora, data, Wi-Fi e bateria
@@ -146,6 +154,10 @@ constexpr int PIN_EXIT = 1;
 // Sem o divisor, o firmware detecta o pino solto e não desenha o ícone.
 constexpr int PIN_BAT_ADC = 9;
 constexpr float BAT_DIVIDER = 2.0f;  // (R_cima + R_baixo) / R_baixo
+// Bateria crítica (~3,45 V em repouso): o pico de corrente do Wi-Fi (~350 mA) derrubaria a
+// tensão abaixo do brownout, o chip reiniciaria e o relógio pararia até o próximo horário.
+// Abaixo disso não liga o rádio; o relógio continua pelo RTC e o canto mostra "Falha".
+constexpr int8_t BATT_CRITICAL_PCT = 2;
 static const int BUTTONS[] = {PIN_ROT_UP, PIN_ROT_DOWN, PIN_ROT_PUSH, PIN_EXIT};  // ativos em LOW
 
 GxEPD2_BW<GxEPD2_579_GDEY0579T93, GxEPD2_579_GDEY0579T93::HEIGHT> display(
@@ -160,7 +172,7 @@ static bool displayReady = false;
 static bool wifiTried = false, wifiOk = false;
 static volatile bool ntpSynced = false;
 static volatile uint32_t awakeDeadline = 0;  // millis() em que o guarda força o sono
-static uint32_t stuckButtons = 0;            // bits de GPIO presos em LOW
+static uint64_t stuckButtons = 0;            // bits de GPIO presos em LOW (S3: até GPIO 48)
 static WifiCreds creds;
 static bool hasCreds = false;
 
@@ -304,6 +316,12 @@ static int8_t batteryPercent() {
   return cached;
 }
 
+// -1 (sem divisor) nunca é crítica: sem medida, o firmware segue como sempre.
+static bool battCritical() {
+  const int8_t b = batteryPercent();
+  return b >= 0 && b <= BATT_CRITICAL_PCT;
+}
+
 // 0..4 barras: o ícone só muda (e só pede refresh) quando cruza um degrau.
 static int battBars(int8_t pct) {
   if (pct < 0) return -1;
@@ -344,17 +362,26 @@ static bool clockChanged(const ClockStamp &a, const ClockStamp &b) {
   if (!isClockScreen()) return false;
   if (a.valid != b.valid) return true;
   if (!a.valid) return false;
+  if (panel.clock == NO_CLOCK)  // sem relógio: só a data aparece
+    return a.mday != b.mday || a.mon != b.mon || a.wday != b.wday;
   return a.hour != b.hour || a.min != b.min || a.mday != b.mday || a.mon != b.mon || a.wday != b.wday;
 }
 
-// Segundos restantes até a próxima virada exata de minuto (:00).
-static uint32_t secondsToNextMinute() {
+// Segundos até o próximo minuto em que a placa precisa acordar: o relógio do canto e as
+// trocas de tela (clock_mode.h, conforme o modo escolhido no celular) ou uma busca (HH:25
+// das horas de publicação). As novas checagens de HH:40/HH:55 são somadas em goToSleep().
+static uint32_t secondsToNextWake() {
   if (!timeValid()) return FALLBACK_SLEEP_S;
   time_t now = time(nullptr);
-  struct tm lt;
-  localtime_r(&now, &lt);
-  uint32_t rem = (uint32_t)(60 - lt.tm_sec);
-  return rem == 0 ? 60 : rem;
+  time_t t = now - (now % 60) + 60;  // próxima virada de minuto (o fuso é de horas inteiras)
+  for (int i = 0; i < 24 * 60; i++, t += 60) {
+    struct tm lt;
+    localtime_r(&t, &lt);
+    if (clockmode::wantsWake(lt.tm_hour, lt.tm_min, panel.clock, panel.nightEvery5, panel.everyMin) ||
+        (lt.tm_min == WAKE_MINUTE && isUpdateHour(t)))
+      return (uint32_t)(t - now);
+  }
+  return FALLBACK_SLEEP_S;
 }
 
 // Se o RTC acordou 1-3 s antes da virada do minuto, espera cruzar :00 para desenhar o minuto novo.
@@ -426,7 +453,7 @@ static void guardTask(void *) {
       bool clock = isClockScreen() && timeValid() && rtcGuardTrips < GUARD_TRIPS_MAX;
       esp_rom_printf("Guarda: %lu ms sem interacao, deep sleep forcado (%u seguido(s))\n",
                      (unsigned long)HARD_AWAKE_LIMIT_MS, (unsigned)rtcGuardTrips);
-      enterDeepSleep(clock ? secondsToNextMinute() : secondsToNextSlot(MIN_GAP_AFTER_TIMER_S));
+      enterDeepSleep(clock ? secondsToNextWake() : secondsToNextSlot(MIN_GAP_AFTER_TIMER_S));
     }
     vTaskDelay(pdMS_TO_TICKS(250));
   }
@@ -482,12 +509,22 @@ static bool waitWifi(uint32_t timeoutMs) {
   return WiFi.status() == WL_CONNECTED;
 }
 
+static void wifiOff();
+
 // retry: tenta de novo mesmo se já falhou neste ciclo (clique longo).
 static bool ensureWifi(bool retry = false) {
   if (wifiOk && WiFi.status() == WL_CONNECTED) return true;
+  if (wifiOk) {  // conectou neste ciclo e caiu (ex.: na janela de cliques)
+    LOG("Wi-Fi: conexao caiu\n");
+    wifiOff();
+  }
   if (!hasCreds) return false;
   if (wifiTried && !retry) return false;
   wifiTried = true;
+  if (battCritical()) {
+    LOG("Bateria critica (%d%%): sem Wi-Fi, so o relogio\n", batteryPercent());
+    return false;
+  }
   uint32_t t0 = millis();
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
@@ -505,14 +542,21 @@ static bool ensureWifi(bool retry = false) {
   }
   if (!wifiOk) {
     // status: 1 = rede não encontrada, 4 = conexão recusada (senha?), 6 = desconectado
-    LOG("Wi-Fi: falhou (%lu ms, status %d, rede \"%s\")\n", millis() - t0,
-        (int)WiFi.status(), creds.ssid.c_str());
+    // O nome da rede não vai para o log: o log serial costuma ser copiado para fora.
+    LOG("Wi-Fi: falhou (%lu ms, status %d)\n", millis() - t0, (int)WiFi.status());
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     return false;
   }
-  rtcChannel = WiFi.channel();
-  memcpy(rtcBssid, WiFi.BSSID(), 6);
+  // BSSID() devolve nullptr se a associação cair logo depois de conectar: sem ele, a
+  // próxima conexão faz a varredura completa em vez de travar o chip.
+  const uint8_t *bssid = WiFi.BSSID();
+  if (bssid) {
+    rtcChannel = WiFi.channel();
+    memcpy(rtcBssid, bssid, 6);
+  } else {
+    rtcChannel = 0;
+  }
   LOG("Wi-Fi: ok em %lu ms, RSSI %d dBm\n", millis() - t0, WiFi.RSSI());
 
   if (!ntpSynced) {
@@ -557,20 +601,22 @@ class FrameSink : public Stream {
 
 enum FetchResult { FETCH_NEW, FETCH_NOT_MODIFIED, FETCH_ERROR };
 
-// GET da tela atual. FETCH_NEW: `frame` recebeu os 26 928 bytes e `etagOut` o novo
+// GET da tela `screen` do pico `spot` (0 ou 1). FETCH_NEW: `frame` recebeu os 26 928 bytes e `etagOut` o novo
 // ETag. FETCH_NOT_MODIFIED: `frame` não é tocado. FETCH_ERROR: `frame` pode estar sujo.
 // `lastModOut`: Last-Modified da resposta em unix time, 0 se não veio (o Pages não o
 // manda no 304; quem chama mantém o valor guardado com o cache).
 // etag vazio = GET incondicional. bypassCdn: query única para furar o cache de ~10 min
 // do CDN do Pages (o arquivo servido é o mesmo; a query é ignorada pelo GitHub).
-static FetchResult fetchFrame(const String &etag, bool bypassCdn, String &etagOut,
+static FetchResult fetchFrame(int spot, int screen, const String &etag, bool bypassCdn, String &etagOut,
                               uint32_t &lastModOut) {
-  String url = String(BASE_URL) + "/" + SPOTS[spotIdx] + "/" + SCREENS[screenIdx];
+  String url = String(BASE_URL) + "/" + panel.spot[spot] + "/" + SCREENS[screen];
   if (bypassCdn) url += "?t=" + String((uint32_t)time(nullptr)) + String(millis());
-  // Dado público e sem segredo: sem validar a cadeia TLS evita embutir e manter um CA
-  // que o GitHub pode trocar. O pior caso de um MITM é uma imagem errada na tela.
+  // Valida a cadeia TLS e o nome do servidor com o pacote de CAs da Mozilla embutido no
+  // core (~70 KB de flash): sem fixar um CA que o GitHub possa trocar, e sem aceitar um
+  // servidor falso na rede (que poria qualquer imagem na tela). O mbedTLS do core não
+  // confere as datas do certificado, então funciona mesmo antes do NTP.
   WiFiClientSecure client;
-  client.setInsecure();
+  client.useBuiltinCACertBundle();
   client.setHandshakeTimeout(HTTP_TIMEOUT_MS / 1000);
   HTTPClient http;
   http.setReuse(false);
@@ -631,12 +677,14 @@ static void writeCache(int id, const String &etag) {
   File f = LittleFS.open(tmp, "w");
   bool ok = f && f.write(frame, FRAME_BYTES) == FRAME_BYTES;
   if (f) f.close();
-  if (ok) {
-    LittleFS.remove(cachePath(id));
-    ok = LittleFS.rename(tmp, cachePath(id));
-  }
+  // rename() do LittleFS substitui o destino de forma atômica: uma queda de energia deixa
+  // a cópia antiga ou a nova, nunca nenhuma.
+  if (ok) ok = LittleFS.rename(tmp, cachePath(id));
   if (ok && etag.length()) prefs.putString(key('e', id).c_str(), etag);
-  if (!ok) LOG("Cache: falha ao gravar %s\n", cachePath(id).c_str());
+  if (!ok) {
+    LittleFS.remove(tmp);  // não deixa ~27 KB presos na flash
+    LOG("Cache: falha ao gravar %s\n", cachePath(id).c_str());
+  }
 }
 
 // Conferência com sucesso. `lastMod` (0 = não veio) é guardado junto: um 304 não traz
@@ -770,7 +818,9 @@ static void drawClockOverlay(const ClockStamp &c) {
   // 2. Wi-Fi + hora do sync + bateria embaixo, à direita
   const int16_t sx = drawSyncStatus(right, CLOCK_Y + 38, GxEPD_BLACK, c, true);
 
-  // 3. Hora grande (Barlow Condensed 34 px), 10 px à esquerda da coluna data/status
+  // 3. Hora grande (Barlow Condensed 34 px), 10 px à esquerda da coluna data/status.
+  //    Sem relógio (escolha no celular): o canto fica só com a data e o status.
+  if (panel.clock == NO_CLOCK) return;
   char hm[12];  // "HH:MM" + folga: evita -Wformat-truncation com unsigned de 32 bits
   if (c.valid) snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)c.hour, (unsigned)c.min);
   else snprintf(hm, sizeof(hm), "--:--");
@@ -861,7 +911,7 @@ static void drawMessage(const char *title, const char *detail, const char *hint 
   display.setCursor(24, 130);
   display.print(detail);
   display.setCursor(24, 180);
-  display.printf("%s / %s", SPOTS[spotIdx], SCREENS[screenIdx]);
+  display.printf("%s / %s", panel.spot[spotIdx].c_str(), SCREENS[screenIdx]);
   if (hint) {
     display.setFont(&FreeSans9pt7b);
     display.setCursor(24, 240);
@@ -963,16 +1013,17 @@ static bool showBusy(bool have, bool interactive) {
 // Clique longo: baixa a versão mais recente da tela atual, sem cache nem ETag.
 static void forceRefresh() {
   const int id = frameId();
-  LOG("Clique longo: download forcado de %s/%s\n", SPOTS[spotIdx], SCREENS[screenIdx]);
+  LOG("Clique longo: download forcado de %s/%s\n", panel.spot[spotIdx].c_str(), SCREENS[screenIdx]);
   if (readCache(id) && panelShows(id, crc32(frame, FRAME_BYTES))) {
     ClockStamp busy = currentClock();
     busy.syncState = SYNC_BUSY;
     drawOverlayPartial(busy);
   }
+  touchDeadline();  // o clique longo é uma interação: Wi-Fi + GET têm o orçamento inteiro
   if (ensureWifi(true)) {
     String newEtag;
     uint32_t lastMod = 0;
-    if (fetchFrame("", true, newEtag, lastMod) == FETCH_NEW) {
+    if (fetchFrame(spotIdx, screenIdx, "", true, newEtag, lastMod) == FETCH_NEW) {
       writeCache(id, newEtag);
       markChecked(id, lastMod, true);
       recordSyncResult(true);
@@ -982,8 +1033,11 @@ static void forceRefresh() {
     }
   }
   recordSyncResult(false);
-  // Falhou: avisa por 3 s e volta para a última cópia boa, se houver.
+  // Falhou: avisa por 3 s e volta para a última cópia boa, se houver. Prazo renovado: a
+  // rede pode ter gasto ~40 s, e o guarda não deve cortar a volta para a tela boa.
+  touchDeadline();
   if (!hasCreds) drawMessage("Falha ao atualizar", "Wi-Fi nao configurado.", WIFI_HINT);
+  else if (battCritical()) drawMessage("Bateria fraca", "Carregue a bateria para baixar a tela.");
   else drawMessage("Falha ao atualizar", wifiOk ? "O servidor nao respondeu." : "Sem Wi-Fi.",
                    wifiOk ? nullptr : WIFI_HINT);
   delay(3000);
@@ -993,6 +1047,40 @@ static void forceRefresh() {
   } else {
     prefs.putInt("shown", -1);
   }
+}
+
+// Com o Wi-Fi já ligado neste ciclo, confere também as outras 5 telas (as 3 dos 2 picos)
+// que estão vencidas (GET condicional, ~1 s cada). Assim a troca automática e o clique que
+// muda de pico usam o cache, sem ligar o rádio de novo. Usa o buffer `frame` e, no fim,
+// devolve a ele a tela atual. Uma falha aqui não é falha de sync: a tela será conferida
+// quando aparecer.
+static void prefetchOthers() {
+  if (!wifiOk || WiFi.status() != WL_CONNECTED || !timeValid()) return;
+  for (int id = 0; id < N_SPOTS * N_SCREENS; id++) {
+    if (id == frameId()) continue;
+    const int sp = id / N_SCREENS, s = id % N_SCREENS;
+    time_t now = time(nullptr);
+    bool have = readCache(id);
+    time_t due = checkDue(id, now);
+    if (have && (due == 0 || due > now)) continue;  // em dia
+    touchDeadline();
+    String etag = have ? prefs.getString(key('e', id).c_str(), "") : "";
+    String newEtag;
+    uint32_t lastMod = 0;
+    switch (fetchFrame(sp, s, etag, false, newEtag, lastMod)) {
+      case FETCH_NEW:
+        writeCache(id, newEtag);
+        markChecked(id, lastMod, true);
+        break;
+      case FETCH_NOT_MODIFIED:
+        markChecked(id, lastMod, false);
+        break;
+      case FETCH_ERROR:
+        break;
+    }
+  }
+  readCache(frameId());
+  touchDeadline();
 }
 
 // Garante que o painel mostra (pico, tela) atuais aplicando a estratégia híbrida:
@@ -1020,11 +1108,14 @@ static void showCurrent(ShowMode mode, bool force) {
     }
     const bool interactive = mode == USE_FRESH_CACHE || (mode == REVALIDATE && force);
     if (showBusy(have, interactive)) force = false;  // o cache já está no painel
+    // Conta como falha real: uma tentativa agora, ou um Wi-Fi que estava ligado neste
+    // ciclo e caiu (wifiOk ainda true). Não conta o Wi-Fi que já falhou neste ciclo.
+    const bool attempt = hasCreds && (!wifiTried || wifiOk);
     if (ensureWifi()) {
       String etag = have ? prefs.getString(key('e', id).c_str(), "") : "";
       String newEtag;
       uint32_t lastMod = 0;
-      switch (fetchFrame(etag, false, newEtag, lastMod)) {
+      switch (fetchFrame(spotIdx, screenIdx, etag, false, newEtag, lastMod)) {
         case FETCH_NEW:
           writeCache(id, newEtag);
           markChecked(id, lastMod, true);
@@ -1041,11 +1132,14 @@ static void showCurrent(ShowMode mode, bool force) {
           recordSyncResult(false);
           break;
       }
-    } else {
+      prefetchOthers();
+    } else if (attempt || !hasCreds) {
+      // Só uma tentativa real conta como falha: o Wi-Fi que já falhou neste ciclo (outro
+      // clique na janela interativa) não renova a hora da "Falha" nem estica o backoff.
       recordSyncResult(false);
     }
   } else if (mode != CLOCK_TICK) {
-    LOG("Cache em dia para %s/%s, sem Wi-Fi\n", SPOTS[spotIdx], SCREENS[screenIdx]);
+    LOG("Cache em dia para %s/%s, sem Wi-Fi\n", panel.spot[spotIdx].c_str(), SCREENS[screenIdx]);
   }
 
   int shownId = prefs.getInt("shown", -1);
@@ -1053,6 +1147,8 @@ static void showCurrent(ShowMode mode, bool force) {
     if (force || shownId != id) {
       if (!hasCreds)
         drawMessage("Wi-Fi nao configurado", "Sem rede salva e sem copia em cache.", WIFI_HINT);
+      else if (battCritical())
+        drawMessage("Bateria fraca", "Sem copia em cache. Carregue a bateria para baixar a tela.");
       else
         drawMessage(wifiOk ? "Falha ao baixar a tela" : "Sem Wi-Fi",
                     "Nenhuma copia em cache. Nova tentativa no proximo ciclo.",
@@ -1068,9 +1164,16 @@ static void showCurrent(ShowMode mode, bool force) {
   if (isClockScreen()) {
     now = time(nullptr);
     ClockStamp clk = currentClock();
-    bool rtcOutOfSync = !rtcLastClock.valid || !panelShows(id, curCrc);
+    // Ao ligar, o primeiro full refresh vem antes do NTP e fica sem hora (rtcLastFullTs = 0).
+    // Com a hora certa, a contagem dos 60 min começa agora, em vez de piscar a tela de novo.
+    if (timeValid() && rtcLastFullTs == 0 && panelShows(id, curCrc)) rtcLastFullTs = now;
+    // Um canto desenhado sem hora ("--:--") também é um estado conhecido do vidro: o parcial
+    // restaura exatamente ele (drawOverlay(rtcLastClock)) e desenha a hora certa.
+    bool rtcOutOfSync = !panelShows(id, curCrc);
+    // Sem relógio quase não há parciais: a limpeza de 60 min não é necessária.
     bool hourlyFullDue = !timeValid() || rtcLastFullTs == 0 ||
-                         (now - rtcLastFullTs >= (time_t)FULL_REFRESH_INTERVAL_S);
+                         (panel.clock != NO_CLOCK &&
+                          now - rtcLastFullTs >= (time_t)FULL_REFRESH_INTERVAL_S);
 
     if (force || fetchedNew || contentChanged || rtcOutOfSync || hourlyFullDue) {
       if (hourlyFullDue && !force && !fetchedNew && !contentChanged && !rtcOutOfSync) {
@@ -1096,6 +1199,45 @@ static void showCurrent(ShowMode mode, bool force) {
   }
   drawFrameFull();
   rememberShown(id);
+}
+
+// ---------------------------------------------------------------- picos e rotação
+
+// Cada pico ocupa uma "vaga" do cache (ids 0..2 e 3..5). Se o pico de uma vaga mudou no
+// celular, as cópias e os ETags dela são do pico antigo: apaga, para não mostrar o pico
+// errado nem receber um 304 de um arquivo que não está aqui.
+static void syncCacheSlots() {
+  for (int sp = 0; sp < N_SPOTS; sp++) {
+    String k = "cs" + String(sp);
+    // Firmware anterior (sem esta marca): as vagas eram sempre Quebra-Mar e Maluf.
+    String had = prefs.getString(k.c_str(), PanelConfig().spot[sp]);
+    if (had == panel.spot[sp]) {
+      if (!prefs.isKey(k.c_str())) prefs.putString(k.c_str(), had);
+      continue;
+    }
+    for (int s = 0; s < N_SCREENS; s++) {
+      const int id = sp * N_SCREENS + s;
+      LittleFS.remove(cachePath(id));
+      for (char c : {'e', 't', 'm'})
+        if (prefs.isKey(key(c, id).c_str())) prefs.remove(key(c, id).c_str());
+      if (prefs.getInt("shown", -1) == id) prefs.putInt("shown", -1);
+    }
+    prefs.putString(k.c_str(), panel.spot[sp]);
+    LOG("Pico %d agora e %s: cache dessa vaga apagado\n", sp + 1, panel.spot[sp].c_str());
+  }
+}
+
+// Acordou pelo timer na virada do minuto: se é hora de girar, passa para a tela da vez.
+static void applyRotation() {
+  if (!timeValid()) return;
+  time_t now = time(nullptr);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  int s = rotation::screenAt(lt.tm_hour, lt.tm_min, panel.everyMin, N_SCREENS);
+  if (s < 0 || s == screenIdx) return;
+  screenIdx = s;
+  prefs.putUChar("screen", screenIdx);
+  LOG("Rotacao: %s / %s\n", panel.spot[spotIdx].c_str(), SCREENS[screenIdx]);
 }
 
 // ---------------------------------------------------------------- botões
@@ -1132,7 +1274,7 @@ static void handleAction(Action a) {
   }
   prefs.putUChar("spot", spotIdx);
   prefs.putUChar("screen", screenIdx);
-  LOG("Agora: %s / %s\n", SPOTS[spotIdx], SCREENS[screenIdx]);
+  LOG("Agora: %s / %s\n", panel.spot[spotIdx].c_str(), SCREENS[screenIdx]);
   showCurrent(USE_FRESH_CACHE, false);
 }
 
@@ -1142,7 +1284,7 @@ static void waitRelease(uint32_t timeoutMs) {
   uint32_t t0 = millis();
   for (int pin : BUTTONS) {
     while (digitalRead(pin) == LOW && millis() - t0 < timeoutMs) delay(10);
-    if (digitalRead(pin) == LOW) stuckButtons |= 1UL << pin;
+    if (digitalRead(pin) == LOW) stuckButtons |= 1ULL << pin;
   }
   delay(30);  // debounce da soltura
 }
@@ -1150,8 +1292,8 @@ static void waitRelease(uint32_t timeoutMs) {
 static int pollButton() {
   for (int pin : BUTTONS) {
     bool low = digitalRead(pin) == LOW;
-    if (stuckButtons & (1UL << pin)) {
-      if (!low) stuckButtons &= ~(1UL << pin);
+    if (stuckButtons & (1ULL << pin)) {
+      if (!low) stuckButtons &= ~(1ULL << pin);
       continue;
     }
     if (low) {
@@ -1196,13 +1338,11 @@ static int buttonFromWakeMask(uint64_t mask) {
   wifiOff();
   displayOff();
   waitRelease(2000);
-  uint32_t sleepS =
-      (isClockScreen() && timeValid())
-          ? secondsToNextMinute()
-          : secondsToNextSlot(afterTimer ? MIN_GAP_AFTER_TIMER_S : MIN_GAP_AFTER_BUTTON_S);
-  if (!isClockScreen() && timeValid()) {
-    // Publicação atrasada: acorda na próxima tentativa (HH:40/HH:55) em vez do próximo slot.
-    // (No relógio não precisa: ele acorda todo minuto e o showCurrent já confere.)
+  uint32_t sleepS = timeValid() ? secondsToNextWake()
+                                 : secondsToNextSlot(afterTimer ? MIN_GAP_AFTER_TIMER_S
+                                                                : MIN_GAP_AFTER_BUTTON_S);
+  if (timeValid()) {
+    // Publicação atrasada: acorda na próxima tentativa (HH:40/HH:55) se ela vier antes.
     time_t now = time(nullptr);
     time_t due = checkDue(frameId(), now);
     if (due > now && (uint32_t)(due - now) < sleepS) sleepS = (uint32_t)(due - now);
@@ -1275,17 +1415,20 @@ void setup() {
 
   if (!LittleFS.begin(true)) LOG("LittleFS: falhou, seguindo sem cache\n");
   prefs.begin("surf", false);
+  panel = loadPanelConfig();
+  syncCacheSlots();
   spotIdx = prefs.getUChar("spot", 0) % N_SPOTS;
   screenIdx = prefs.getUChar("screen", 0) % N_SCREENS;
   hasCreds = loadCreds();
   batteryPercent();  // antes do Wi-Fi: o rádio derruba a tensão da bateria
-  LOG("\nAcordou: causa %d, %s / %s, Wi-Fi %s\n", (int)cause, SPOTS[spotIdx],
-      SCREENS[screenIdx], hasCreds ? creds.ssid.c_str() : "(nao configurado)");
+  LOG("\nAcordou: causa %d, %s / %s, Wi-Fi %s\n", (int)cause, panel.spot[spotIdx].c_str(),
+      SCREENS[screenIdx], hasCreds ? "configurado" : "(nao configurado)");
 
   switch (cause) {
     case ESP_SLEEP_WAKEUP_TIMER:
       if (isClockScreen()) {
         alignToMinuteBoundary();
+        applyRotation();                 // troca de tela nas viradas de 15 min (6h..21h)
         showCurrent(CLOCK_TICK, false);  // partial no relógio; Wi-Fi só quando vence o slot
       } else {
         showCurrent(REVALIDATE, false);  // GET condicional; 304 não toca no painel

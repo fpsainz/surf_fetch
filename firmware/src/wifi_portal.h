@@ -1,8 +1,10 @@
-// Configuração do Wi-Fi pelo celular: ponto de acesso próprio + portal cativo.
+// Configuração pelo celular: ponto de acesso próprio + portal cativo.
 //
 // A placa cria a rede "SurfFetch-XXXX" (WPA2, senha aleatória mostrada no e-paper), o
-// celular abre a página sozinho (DNS cativo) e escolhe a rede da casa. A placa testa a
-// conexão antes de salvar; só uma rede que conectou de fato vai para a NVS.
+// celular abre a página sozinho (DNS cativo) e escolhe os 2 picos, o intervalo da troca
+// das telas (panel_config.h) e a rede da casa. A placa testa a conexão antes de salvar;
+// só uma rede que conectou de fato vai para a NVS. Com uma rede já salva, dá para mudar
+// só os picos e o intervalo, sem digitar a senha de novo.
 #pragma once
 
 #include <Arduino.h>
@@ -14,7 +16,8 @@ struct WifiCreds {
 
 // Credenciais salvas pelo portal (NVS, namespace "wifi"). false se não há nenhuma.
 bool loadWifiCreds(WifiCreds &out);
-void saveWifiCreds(const WifiCreds &creds);
+// false se a NVS não gravou (cheia ou com defeito): o portal mostra a falha.
+bool saveWifiCreds(const WifiCreds &creds);
 
 struct PortalHooks {
   // Desenha as instruções no e-paper (nome e senha da rede da placa).
@@ -25,6 +28,7 @@ struct PortalHooks {
 
 enum PortalResult { PORTAL_SAVED, PORTAL_TIMEOUT, PORTAL_CANCELLED };
 
-// Roda o portal até salvar uma rede testada, cancelar ou passar 5 min sem uso.
+// Roda o portal até salvar (rede testada, ou só picos/intervalo com a rede mantida),
+// cancelar ou passar 5 min sem uso.
 // Ao voltar, o rádio está desligado (WIFI_OFF).
 PortalResult runWifiPortal(const PortalHooks &hooks, const String &currentSsid);

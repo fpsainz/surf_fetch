@@ -46,7 +46,8 @@ inline int64_t parseHttpDate(const char *s) {
   const char *f = strlen(mon) == 3 ? strstr(MONTHS, mon) : nullptr;
   if (!f || (f - MONTHS) % 3 != 0) return 0;
   const unsigned m = (unsigned)((f - MONTHS) / 3 + 1);
-  if (y < 1970 || d < 1 || d > 31 || hh > 23 || mm > 59 || ss > 60) return 0;
+  if (y < 1970 || d < 1 || d > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 60)
+    return 0;
   return daysFromCivil(y, m, (unsigned)d) * 86400 + hh * 3600 + mm * 60 + ss;
 }
 

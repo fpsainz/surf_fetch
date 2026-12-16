@@ -187,3 +187,45 @@ def inverse_barometer(pressure_hpa: float | None) -> float:
     if pressure_hpa is None:
         return 0.0
     return -(pressure_hpa - 1013.25) / 100
+
+
+# ------------------------------------------------------------- fitted fallback
+FIT_SHIFT_MIN = 120      # search the harmonic's time shift within +-2 h ...
+FIT_STEP_MIN = 6         # ... in 6-min steps
+FIT_MIN_POINTS = 6       # fewer provider points than this: no fit, plain harmonic
+FIT_SCALE = (0.5, 2.0)   # amplitude ratio outside this range is not trusted (a=1 instead)
+
+
+def fit(points: list[tuple[int, float]], station: str = "santos_harmonic") -> dict | None:
+    """Harmonic of `station` fitted to a spot's own tide points (recent and future hours of
+    the provider): h(t) ~ a * H(t + dt) + b, with dt on a 6-min grid within +-2 h and a, b
+    by least squares; the (dt, a, b) of minimum squared error wins. None if there are
+    too few points (or they span < 6 h) to fit anything."""
+    pts = sorted((int(t), float(h)) for t, h in points if h is not None)
+    if len(pts) < FIT_MIN_POINTS or pts[-1][0] - pts[0][0] < 6 * 3600:
+        return None
+    ys = [h for _, h in pts]
+    best = None
+    for dt in range(-FIT_SHIFT_MIN * 60, FIT_SHIFT_MIN * 60 + 1, FIT_STEP_MIN * 60):
+        xs = [predict(t + dt, station, z0=0.0) for t, _ in pts]
+        n = len(xs)
+        mx, my = sum(xs) / n, sum(ys) / n
+        sxx = sum((x - mx) ** 2 for x in xs)
+        a = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else 1.0
+        if not FIT_SCALE[0] <= a <= FIT_SCALE[1]:
+            a = 1.0
+        b = my - a * mx
+        sse = sum((a * x + b - y) ** 2 for x, y in zip(xs, ys))
+        if best is None or sse < best["sse"]:
+            best = {"dt": dt, "a": a, "b": b, "sse": sse}
+    best["rmse_m"] = math.sqrt(best["sse"] / len(pts))
+    best["n"] = len(pts)
+    return best
+
+
+def build_fitted(t0: int, t1: int, params: dict, station: str = "santos_harmonic") -> dict:
+    """Series (30 min) and extremes of a * H(t + dt) + b over [t0, t1]."""
+    f = lambda t: params["a"] * predict(t + params["dt"], station, z0=0.0) + params["b"]  # noqa: E731
+    fine = [(t, f(t)) for t in range(int(t0), int(t1) + 1, 360)]
+    return {"tide_series": [(t, f(t)) for t in range(int(t0), int(t1) + 1, 1800)],
+            "tides": model.tide_extremes([t for t, _ in fine], [h for _, h in fine], min_range=0.05)}

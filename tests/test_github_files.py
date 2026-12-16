@@ -1,5 +1,6 @@
 """Static checks of the GitHub config files (no network)."""
 import json
+import re
 
 import pytest
 
@@ -10,6 +11,26 @@ yaml = pytest.importorskip("yaml")
 
 def load(rel):
     return yaml.safe_load((ROOT / rel).read_text())
+
+
+WORKFLOWS = (".github/workflows/update_forecast.yml", ".github/workflows/weekly_calibration.yml")
+
+
+@pytest.mark.parametrize("rel", WORKFLOWS)
+def test_actions_pinned_by_commit(rel):
+    """Every action is pinned to a full commit SHA, with its version in a comment (Dependabot
+    keeps both up to date). A tag can be moved by whoever controls the action; a SHA cannot."""
+    lines = [ln.strip() for ln in (ROOT / rel).read_text().splitlines() if "uses:" in ln]
+    assert lines
+    for ln in lines:
+        assert re.search(r"uses: [\w./-]+@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+$", ln), ln
+
+
+def test_dependabot_watches_actions():
+    d = load(".github/dependabot.yml")
+    eco = {u["package-ecosystem"]: u for u in d["updates"]}
+    assert eco["github-actions"]["directory"] == "/"
+    assert eco["github-actions"]["schedule"]["interval"] in {"weekly", "monthly"}
 
 
 def test_workflow_shape():
@@ -24,7 +45,7 @@ def test_workflow_shape():
     assert w["concurrency"] == {"group": "pages", "cancel-in-progress": False}
     steps = w["jobs"]["build"]["steps"]
     uses = [s.get("uses") for s in steps if s.get("uses")]
-    assert uses[0] == "actions/checkout@v7"  # >= v6.0.3 needed for SHA-256 repos
+    assert uses[0].startswith("actions/checkout@")  # >= v6.0.3 needed for SHA-256 repos
     runs = " ".join(s.get("run", "") for s in steps)
     assert "--provider openmeteo" in runs and "--size 792x272" in runs and "scripts/pages.py restore" in runs and "finalize" in runs
     names = [s.get("name", s.get("uses", "")) for s in steps]
@@ -54,15 +75,48 @@ def test_issue_form():
 def test_weekly_calibration_workflow():
     w = load(".github/workflows/weekly_calibration.yml")
     on = w.get("on", w.get(True))
-    assert len(on["schedule"]) == 1 and "workflow_dispatch" in on
-    minute, hour, dom, month, dow = on["schedule"][0]["cron"].split()
-    assert dow != "*" and minute != "15"  # weekly, not on top of the hourly forecast runs
-    assert w["permissions"] == {"contents": "read"}  # never pushes, never deploys
+    crons = [c["cron"] for c in on["schedule"]]
+    # Waves once a week; Surfline once a week + 3 spaced retries (docs/decisoes.md)
+    assert len(crons) == 5 and "workflow_dispatch" in on
+    assert all(c.split()[0] != "15" and c.split()[4] != "*" for c in crons)  # weekly, not at :15
+    env = w["jobs"]["calibrate"]["env"]["SOURCE"]
+    assert f"'{crons[0]}'" in env and "'waves'" in env  # first cron = Waves, the others Surfline
+    assert w["permissions"] == {"contents": "read"}  # write access only in `persist`
+    assert "permissions" not in w["jobs"]["calibrate"]
     steps = w["jobs"]["calibrate"]["steps"]
-    assert steps[0]["uses"] == "actions/checkout@v7"
+    assert steps[0]["uses"].startswith("actions/checkout@")
+    assert steps[0]["with"]["persist-credentials"] is False
     runs = " ".join(s.get("run", "") for s in steps)
     assert "calibrate_sp.py --spots quebra-mar,morro-do-maluf" in runs
+    assert "--sources waves" in runs and "--sources surfline" in runs
+    uses = [s.get("uses", "") for s in steps]
+    assert any(u.startswith("actions/cache/restore@") for u in uses)  # skip retries once collected
+    assert any(u.startswith("actions/cache/save@") for u in uses)
     assert "spots.json" not in runs and "git push" not in runs
-    up = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@"))
-    assert up["if"] == "always()" and "calibration/comparison.csv" in up["with"]["path"]
+    ups = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
+    up = next(s for s in ups if "calibration/comparison.csv" in s["with"]["path"])
+    assert up["if"].startswith("always()") and "calibration/new_pairs.csv" in up["with"]["path"]
+    new = next(s for s in ups if s is not up)
+    assert new["with"]["path"] == "calibration/new_pairs.csv"
+    assert new["with"]["name"] == "new-pairs-${{ github.run_id }}"
+    assert "scrapy==" in runs and "scrapy-impersonate==" in runs  # pinned, not "latest"
     assert "cache" not in up["with"]["path"]  # downloaded pages stay out of the artifact
+
+
+def test_weekly_calibration_persist_job():
+    """The job that commits the pairs has write access and nothing else: no Python setup, no
+    pip, no scraping; it only validates (stdlib script) and appends to pairs.csv."""
+    w = load(".github/workflows/weekly_calibration.yml")
+    cal, job = w["jobs"]["calibrate"], w["jobs"]["persist"]
+    assert cal["outputs"]["collected"] == "${{ steps.newpairs.outputs.collected }}"
+    assert job["needs"] == "calibrate" and "collected == 'true'" in job["if"]
+    assert job["permissions"] == {"contents": "write"}
+    uses = [s.get("uses", "") for s in job["steps"] if s.get("uses")]
+    assert [u.split("@")[0] for u in uses] == ["actions/checkout", "actions/download-artifact"]
+    dl = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
+    assert dl["with"]["name"] == "new-pairs-${{ github.run_id }}"
+    runs = " ".join(s.get("run", "") for s in job["steps"])
+    assert "python3 scripts/persist_pairs.py" in runs
+    assert "pip" not in runs and "scrapy" not in runs and "spots.json" not in runs
+    assert 'git add -- "$f"' in runs and "f=observations/referencias/pairs.csv" in runs
+    assert "git push origin HEAD:main" in runs and "pull --rebase" in runs

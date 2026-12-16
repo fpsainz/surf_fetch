@@ -863,12 +863,21 @@ def render_weather(fc: dict, width: int = 792, height: int = 272) -> Image.Image
 SCREENS = ("forecast", "forecast_14d", "weather")
 
 
+CLOCK_AREA = (576, 0, 791, 47)  # x=576..792, y=0..48 (inclusive corners for ImageDraw)
+
+
 def frames(fc: dict, width: int = DEFAULT_SIZE[0], height: int = DEFAULT_SIZE[1]) -> dict[str, Image.Image]:
     """Every screen for a size: {stem: image}. Wide frames: surf today (forecast),
     surf 14 days (forecast_14d) and weather; other sizes: the classic layout only."""
     if width / height >= WIDE_ASPECT:
-        return {"forecast": render_today(fc, width, height), "forecast_14d": render_14d(fc, width, height),
-                "weather": render_weather(fc, width, height)}
+        out = {"forecast": render_today(fc, width, height), "forecast_14d": render_14d(fc, width, height),
+               "weather": render_weather(fc, width, height)}
+        if (width, height) == (792, 272):
+            # Contrato com o firmware: x=576..792, y=0..48 vem branco (relógio, data e status
+            # são desenhados lá). Este layout é só o reserva de quando o Chromium falha.
+            for img in out.values():
+                ImageDraw.Draw(img).rectangle(CLOCK_AREA, fill=255)
+        return out
     return {"forecast": render_classic(fc, width, height)}
 
 

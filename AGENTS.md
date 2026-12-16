@@ -61,6 +61,7 @@ UPDATE_GOLDEN=1 .venv/bin/python -m pytest tests/test_render_html.py -k golden  
 .venv/bin/python .claude/skills/epaper-screens/scripts/preview.py /tmp/prev       # folha de prévia das telas
 .venv/bin/python .claude/skills/epaper-screens/scripts/approved.py                # regrava docs/telas/
 .venv/bin/python firmware/tools/make_gfx_fonts.py   # regera firmware/src/fonts_ui.h
+.venv/bin/python firmware/tools/make_spots_list.py  # regera firmware/src/spots_list.h (picos do portal)
 .venv/bin/python -m scripts.obs_match               # preenche pred_* e METAR no observations/log.csv
 cd firmware && ~/.platformio/penv/bin/pio run       # compila o firmware
 cd firmware && ~/.platformio/penv/bin/pio run -t upload   # grava (só com OK do usuário)

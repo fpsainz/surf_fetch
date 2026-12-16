@@ -60,9 +60,13 @@ class SurflineSpider(scrapy.Spider):
                     dt,
                 )
                 continue
+            if raw.get("min") is None or raw.get("max") is None:
+                # Um 0 inventado viraria um par falso na calibração: melhor descartar.
+                self.logger.warning("surf.raw sem min/max para %s em %s — ignorando", slug, dt)
+                continue
             yield {
                 "spot": slug,
                 "datetime": dt.strftime("%Y-%m-%d %H:%M"),
-                "h_min_m": round(raw.get("min", 0), 2),
-                "h_max_m": round(raw.get("max", 0), 2),
+                "h_min_m": round(raw["min"], 2),
+                "h_max_m": round(raw["max"], 2),
             }

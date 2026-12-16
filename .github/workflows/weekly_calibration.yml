@@ -1,14 +1,37 @@
 name: Weekly calibration
 
-# Once a week: our engine vs Waves vs Surfline for the two field-calibrated spots.
-# Saves the comparison as an artifact and in the job summary; never touches
-# spots.json, never deploys. A blocked source (Surfline answers a Cloudflare 403
-# from datacenter networks) is recorded in status.json and the run still succeeds.
+# Our engine vs Waves and vs Surfline for the two field-calibrated spots, each source
+# collected ONCE a week (decided 2026-12-15), at a time when its forecast is fresh:
+#   - Waves publishes one model run a day (the 00Z one): on 15/12 the page still had the
+#     14/12 00Z run at 03:04 BRT and had the 15/12 00Z run at 22:41 BRT. So it is read on
+#     Wednesday at 20:40 BRT, when that day's run is surely out. Each collection records
+#     the run it read (status.json), so this time can be checked over the weeks.
+#   - Surfline (LOTUS, ratings refreshed hourly; no published run schedule): Thursday
+#     20:40 BRT. Its Cloudflare often blocks datacenter networks, so if a try gets no data
+#     there are 3 more, 6 h apart (Fri 02:40, 08:40, 14:40 BRT). A try that gets data leaves
+#     a marker in the Actions cache for that week, and the later tries skip.
+# Only values really collected are kept (a time without min/max is dropped, never 0).
+# The comparison and status.json come back as an artifact (90 days). The new pairs are
+# committed to observations/referencias/pairs.csv by a separate job, `persist` (decided
+# 2026-12-15): it is the only job with write access, installs nothing, runs no third-party
+# code and only appends rows that scripts/persist_pairs.py validated. A push with the
+# GITHUB_TOKEN does not start other workflows. Never touches spots.json, never deploys.
+# Minutes are :40, away from the hourly forecast runs (:15).
 
 on:
   schedule:
-    - cron: "40 9 * * 1"   # Monday 06:40 BRT, away from the hourly forecast runs (:15)
+    - cron: "40 23 * * 3"   # Waves: Wed 20:40 BRT
+    - cron: "40 23 * * 4"   # Surfline: Thu 20:40 BRT (try 1)
+    - cron: "40 5 * * 5"    # Surfline: Fri 02:40 BRT (retry 1, only if no data yet)
+    - cron: "40 11 * * 5"   # Surfline: Fri 08:40 BRT (retry 2)
+    - cron: "40 17 * * 5"   # Surfline: Fri 14:40 BRT (retry 3)
   workflow_dispatch:
+    inputs:
+      source:
+        description: "Source to collect"
+        type: choice
+        options: [waves, surfline]
+        default: waves
 
 permissions:
   contents: read
@@ -20,42 +43,135 @@ concurrency:
 jobs:
   calibrate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    outputs:
+      collected: ${{ steps.newpairs.outputs.collected }}
+    env:
+      SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.source || (github.event.schedule == '40 23 * * 3' && 'waves' || 'surfline') }}
     steps:
       # >= v6.0.3 is required: this repository uses SHA-256 object format.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false   # no git token on disk while third-party packages run
 
-      - uses: actions/setup-python@v7
+      - name: ISO week (marker of a Surfline collection already done)
+        id: week
+        run: echo "id=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Surfline already collected this week?
+        id: done
+        if: env.SOURCE == 'surfline' && github.event_name == 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .surfline-collected
+          key: surfline-collected-${{ steps.week.outputs.id }}
+          lookup-only: true
+
+      - name: Skip (this week's Surfline data is already in)
+        if: steps.done.outputs.cache-hit == 'true'
+        run: echo "Surfline already collected in ${{ steps.week.outputs.id }}; nothing to do."
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        if: steps.done.outputs.cache-hit != 'true'
         with:
           python-version: "3.12"
 
       # Only what the calibration and Surfline spider need; no browser, no Pillow.
       - name: Install dependencies (requests, scrapy, scrapy-impersonate)
-        run: pip install "$(grep -E '^requests==' requirements.txt | cut -d' ' -f1)" scrapy scrapy-impersonate
+        if: steps.done.outputs.cache-hit != 'true'
+        run: pip install "$(grep -E '^requests==' requirements.txt | cut -d' ' -f1)" scrapy==2.20.0 scrapy-impersonate==1.11.0
 
       - name: Scrape Surfline (impersonate)
+        if: env.SOURCE == 'surfline' && steps.done.outputs.cache-hit != 'true'
         run: scrapy runspider scrapy_surfline/surfline_spider.py -O scrapy_surfline/surfline.csv || true
 
       - name: Compare (quebra-mar, morro-do-maluf)
+        id: compare
+        if: steps.done.outputs.cache-hit != 'true'
         run: |
-          if [ -f scrapy_surfline/surfline.csv ] && [ "$(wc -l < scrapy_surfline/surfline.csv)" -gt 1 ]; then
-            python scripts/calibrate_sp.py --spots quebra-mar,morro-do-maluf --delay 8 --surfline-csv scrapy_surfline/surfline.csv
+          if [ "$SOURCE" = "waves" ]; then
+            python scripts/calibrate_sp.py --spots quebra-mar,morro-do-maluf --delay 8 --sources waves
+          elif [ -f scrapy_surfline/surfline.csv ] && [ "$(wc -l < scrapy_surfline/surfline.csv)" -gt 1 ]; then
+            python scripts/calibrate_sp.py --spots quebra-mar,morro-do-maluf --delay 8 --sources surfline \
+              --surfline-csv scrapy_surfline/surfline.csv
+            mkdir -p .surfline-collected && date -u +%FT%TZ > .surfline-collected/at
           else
-            python scripts/calibrate_sp.py --spots quebra-mar,morro-do-maluf --delay 8
+            echo "::warning::Surfline: no data in this try (blocked or empty); a later try will run"
           fi
 
+      - name: New pairs to keep?
+        id: newpairs
+        if: steps.done.outputs.cache-hit != 'true'
+        run: |
+          if [ -f calibration/new_pairs.csv ] && [ "$(wc -l < calibration/new_pairs.csv)" -gt 1 ]; then
+            echo "collected=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: steps.newpairs.outputs.collected == 'true'
+        with:
+          name: new-pairs-${{ github.run_id }}
+          path: calibration/new_pairs.csv
+          retention-days: 7
+
+      - name: Mark this week's Surfline collection as done
+        if: env.SOURCE == 'surfline' && hashFiles('.surfline-collected/at') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .surfline-collected
+          key: surfline-collected-${{ steps.week.outputs.id }}
+
       - name: Status of the sources
-        if: always()
+        if: always() && steps.done.outputs.cache-hit != 'true'
         run: cat calibration/status.json || true
 
-      - uses: actions/upload-artifact@v7
-        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always() && steps.done.outputs.cache-hit != 'true'
         with:
-          name: calibration-${{ github.run_id }}
+          name: calibration-${{ env.SOURCE }}-${{ github.run_id }}
           path: |
+            calibration/new_pairs.csv
             calibration/comparison.csv
             calibration/calibration_report.csv
-            calibration/pairs.csv
             calibration/status.json
           if-no-files-found: warn
           retention-days: 90
+
+  # Commits the validated pairs. Separate from `calibrate` so the write token never sits next
+  # to scrapy or the scraped pages: no setup-python, no pip, only the stdlib script.
+  persist:
+    needs: calibrate
+    if: needs.calibrate.outputs.collected == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: new-pairs-${{ github.run_id }}
+          path: ${{ runner.temp }}/new-pairs
+
+      - name: Validate and append to observations/referencias/pairs.csv
+        run: python3 scripts/persist_pairs.py "$RUNNER_TEMP/new-pairs/new_pairs.csv"
+
+      - name: Commit and push (only that file)
+        run: |
+          f=observations/referencias/pairs.csv
+          if git diff --quiet -- "$f" && git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+            echo "No new pairs."; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$f"
+          git commit -m "Calibration: add $SOURCE_LABEL pairs (run ${{ github.run_id }})"
+          for i in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            sleep $((i * 10))
+            git pull --rebase origin main
+          done
+          echo "::error::could not push the pairs after 3 tries"; exit 1
+        env:
+          SOURCE_LABEL: ${{ github.event_name == 'workflow_dispatch' && inputs.source || (github.event.schedule == '40 23 * * 3' && 'waves' || 'surfline') }}

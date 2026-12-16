@@ -720,7 +720,7 @@ def tide_24h(series: list, now: datetime, tz: str | None = None) -> dict:
                                for k in range(25)]}
 
 
-VIEW_HOURS = (6, 21)            # screen 1 chart: the surfable window of the focus day
+VIEW_HOURS = (6, 21)            # screen 1 chart: 16 hours (06h-21h in the morning; moves with the clock)
 PERIODS = (("MANHÃ", 6, 11), ("TARDE", 12, 16), ("FIM DE TARDE", 17, 19))  # inclusive hours
 
 
@@ -736,15 +736,19 @@ def focus_day(now: datetime, tz: str, lat: float | None, lon: float | None) -> t
 
 def day_view(hours: list[dict], series: list, tz: str, now: datetime,
              lat: float | None = None, lon: float | None = None) -> dict:
-    """Screen 1 data for the focus day, 06h-21h: hourly break height (top of range), wind
-    (kt, direction it comes from, Terral/Lateral/Maral) and tide (cm), the score at each
-    3 h mark, and the 3 surf periods (best hour of each)."""
+    """Screen 1 chart data: 16 hours that move with the clock (decided 2026-12-15), starting
+    at the current 3 h block (the "AGORA" block of the left column) — 06h-21h in the morning,
+    18h-09h at night, across midnight. Hourly break height (top of range), wind (kt,
+    direction it comes from, Terral/Lateral/Maral) and tide (cm), the score at each 3 h
+    mark. `periods`/`label`: the 3 surf periods (best hour of each) of the focus day."""
     zone = ZoneInfo(tz)
     d, label = focus_day(now, tz, lat, lon)
     at = lambda hr: int(datetime(d.year, d.month, d.day, hr, tzinfo=zone).timestamp())  # noqa: E731
     by_ts = {h["ts"]: h for h in hours}
-    h0, h1 = VIEW_HOURS
-    hs = [by_ts.get(at(hr)) for hr in range(h0, h1 + 1)]
+    local = now.astimezone(zone)
+    t0 = int(local.replace(hour=local.hour // 3 * 3, minute=0, second=0, microsecond=0).timestamp())
+    view = [t0 + i * 3600 for i in range(VIEW_HOURS[1] - VIEW_HOURS[0] + 1)]  # 16 hours
+    hs = [by_ts.get(t) for t in view]
     periods = []
     for _, a, b in PERIODS:
         cand = [h for h in (by_ts.get(at(hr)) for hr in range(a, b + 1)) if h]
@@ -759,14 +763,14 @@ def day_view(hours: list[dict], series: list, tz: str, now: datetime,
         if label == "HOJE" and now.timestamp() >= at(b) + 3600:
             p["past"] = True
         periods.append(p)
-    return {"label": label, "t0": at(h0),
+    return {"label": label, "t0": t0,
             "h": [_round(h["surf_max"]) if h else None for h in hs],
             "lo": [_round(h["surf_min"]) if h else None for h in hs],
             "s": [hs[i]["score"] if hs[i] else None for i in range(0, len(hs), 3)],
             "w": [_int(h["wind_kt"]) if h else None for h in hs],
             "wd": [_int(h["wind_dir"]) if h else None for h in hs],
             "wt": [WIND_PT.get(h["wind_type"], "?")[0] if h and h["wind_type"] else None for h in hs],  # T/L/M
-            "tide": [_int(None if (v := tide_at(at(hr), series)) is None else v * 100) for hr in range(h0, h1 + 1)],
+            "tide": [_int(None if (v := tide_at(t, series)) is None else v * 100) for t in view],
             "periods": periods}
 
 

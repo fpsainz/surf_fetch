@@ -81,7 +81,7 @@ def tide_extremes(ts: list[int], heights: list[float | None], min_range: float =
     """
     raw = []
     if len(ts) < 3:
-        return out
+        return []
     step = ts[1] - ts[0]
     for i in range(1, len(heights) - 1):
         a, b, c = heights[i - 1], heights[i], heights[i + 1]

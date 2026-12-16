@@ -43,6 +43,38 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
 
 - **2026-12-15 · Sincronização.** A busca é às HH:25, com nova checagem às :40 e :55 se o Pages
   ainda não publicou (Last-Modified).
+- **2026-12-15 · Troca automática das telas durante o dia** ("Gostaria de ocorresse de forma
+  automática durante o dia"). Ajustada na mesma conversa:
+  - **De 30 em 30 min por padrão**, com as opções 10, 20, 30 min e 1 h (15 min entrou em
+    16/12) escolhidas no celular ("essas opções ... ser setada no wifi pelo celular").
+  - **De dia, das 5h30 às 21h59**: Surf hoje → Surf 14 dias → Tempo, a partir das 5h30.
+  - **À noite, das 22h às 5h30, fica a Surf hoje** ("Parar na Surf hoje do dia seguinte. pode
+    ser das 22h até as 5h30"). O gráfico dela anda com a hora, então à noite ele já mostra a
+    manhã seguinte. A tela não ganhou um modo "amanhã" à parte (leitura minha; confirmar se
+    o usuário queria outra coisa).
+  - Só as 3 telas do pico atual entram na rotação. O pico não muda sozinho.
+  - **Botões como hoje, sem pausa**: cima/baixo trocam a tela, o clique curto troca o pico,
+    o clique longo baixa a tela de novo. A rotação segue o relógio na próxima troca. A pausa
+    de 1 h depois de um clique foi recusada.
+- **2026-12-16 · Relógio e troca das telas com estimativa de bateria, escolhidos no celular**
+  ("incluir as opções de 1 minuto, 5 minutos e sem relógio com a estimativa de duração de
+  tempo da bateria, inclua essa opção de 5 em 5 min à noite ... com um botão on-off";
+  "Fazer o mesmo quanto a troca de telas de 10, 15 e etc minutos").
+  - Relógio no canto: a cada minuto (padrão), a cada 5 min ou sem relógio. Sem relógio, o
+    canto fica com a data, o Wi-Fi com a hora da última atualização e a bateria, e a placa
+    só acorda para trocar a tela e para baixar.
+  - Chave liga/desliga "De 5 em 5 min à noite (22h às 5h30)", só com o relógio a cada minuto.
+  - Troca das telas: 10, 15, 20, 30 min ou 1 h (padrão 30).
+  - Cada opção mostra quanto a bateria duraria. O total aparece embaixo e é recalculado a cada
+    escolha. Os tempos acordado foram medidos pelo log serial em 16/12/2026 (~1,1 s por minuto
+    com atualização parcial; ~2,1 s de atualização completa). As correntes são estimadas: o
+    cabo USB-serial não mede corrente. O consumo da placa dormindo é uma suposição (0,5 mA),
+    em `firmware/src/battery_model.h`, até haver uma medição.
+- **2026-12-15 · 2 picos escolhidos no celular, os dois sempre baixados** ("devemos poder
+  escolher 2 picos pela conexão com o wifi, carregar sempre no aparelho os dois"). A página
+  do portal ganhou o cartão "Painel": Pico 1, Pico 2 (entre os 30 do `spots.json`) e o
+  intervalo da troca. Com uma rede já salva, dá para mudar só isso, sem digitar a senha. Em
+  cada busca (HH:25), a placa confere as 6 telas (3 de cada pico) na mesma conexão.
 - **2026-12-15 · Estado da sincronização e bateria visíveis.** Ícone de Wi-Fi, hora do último
   sync ("Baixando", "Falha", "Offline") e bateria. O aparelho vai funcionar com bateria (LiPo
   3000 mAh, divisor no IO9).
@@ -57,6 +89,57 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
   reduzido com limiar 165. As formas ficam na grade de pixels. O firmware usa fontes geradas
   com a mesma rasterização (Barlow Condensed no relógio, Inter na data e no status).
 
+- **2026-12-15 · Revisão de segurança do firmware** (pedido: "revise todo o código em busca de
+  falhas, bugs ou vulnerabilidades"). O download passou a validar o HTTPS com o pacote de CAs
+  do core, em vez de aceitar qualquer certificado; o log serial não mostra mais o nome da
+  rede (regra dos segredos). Detalhes em `firmware/README.md`, "Rede de segurança".
+- **2026-12-15 · Correções das duas revisões (Claude + Antigravity)**: "sim, aplica os lotes 1
+  e 2". Lote 1 (firmware, sem mudança visual): BSSID nulo, gravação do Wi-Fi conferida na
+  NVS, prazo renovado no clique longo, `parseHttpDate` sem negativos, Wi-Fi que cai na janela
+  de cliques conta como falha, `/tmp.bin` apagado em falha, pinos corretos no README. Lote 2
+  (Python): `tide_extremes` com série curta, maré da Surfline sem altura, `lead_h` da
+  calibração (+336 h), `index.html` resiste a um `forecast.json` ruim, 3 tentativas no
+  `pages.py restore`, canto do relógio em branco no render reserva (Pillow), spider sem
+  `min`/`max`. Descartados por não se confirmarem: redes abertas, corrupção da flash pelo
+  guarda, "AGORA" saindo da tela, data UTC no dia/noite, desligar redirecionamentos.
+  **Em aberto (precisa do usuário):** "AMANHÃ" e melhor janela na Surf hoje depois do pôr
+  do sol; linha de vento da tela Tempo com hora faltando; fixar as actions por hash.
+- ~~**2026-12-15 · Coleta no Waves e no Surfline: uma vez, no máximo duas.**~~ Substituída
+  abaixo ("devo ter me expressado de forma confusa"). Texto original: "a busca no waves e
+  surfline deve ser feita 1 ou no máximo duas vezes para ajustar a previsão até termos o
+  algorítimo mais próximo da realidade"; os dados "só usados quando coletados". → O workflow
+  de calibração perdeu o agendamento semanal (só manual). Os pares coletados ficam
+  versionados em `observations/referencias/pairs.csv`, e o relatório é refeito offline com
+  `--report-only`. Um horário sem `min`/`max` é descartado, nunca vira 0.
+- **2026-12-15 · Coleta semanal automática, uma por fonte, no horário em que a previsão está
+  atualizada**: "não deve ocorrer de forma manual, tente descobrir quando os dados estão mais
+  atualizados e reais nos dois serviços e agende ... 1 vez por semana em cada, em caso de
+  falhas no Surfline ... agende 3 tentativas mais espaçadas no tempo até conseguir os dados".
+  → Waves na quarta 20h40 (uma rodada 00Z por dia, já publicada à noite); Surfline na quinta
+  20h40, mais 3 tentativas de 6 em 6 h se não vierem dados (marcador da semana no cache do
+  Actions). A rodada lida do Waves fica no `status.json`.
+- **2026-12-15 · Pares da calibração gravados no repositório por um job separado** ("Vale dar
+  permissão a esse job? ... avalie e me de a melhor solução"). → O job `calibrate` continua
+  só com leitura. Um segundo job, `persist`, é o único com `contents: write`. Ele não instala
+  nada, roda só o `scripts/persist_pairs.py` (biblioteca padrão, valida cada linha e recusa o
+  arquivo inteiro se uma estiver errada) e faz commit só de
+  `observations/referencias/pairs.csv`. São ~100 linhas (~8 KB) por coleta, ~0,8 MB em dois
+  anos. O relatório usa só as rodadas das últimas 8 semanas (`--since-days 56`), para não
+  misturar com versões antigas dos modelos.
+- **2026-12-15 · Maré com ajuste automático** ("um algorrítimo de previsão automática dentro
+  histórico recente e dados futuros deve solucionar esta pendência"). Quando a fonte de maré
+  traz menos de 2 extremos em 48 h, o modelo harmônico de Santos é ajustado à série que veio
+  (atraso de até ±2 h e escala), e o `tide_source` vira `HARM_SANTOS_AJUSTE`. Sem pontos
+  suficientes, fica o harmônico puro (`HARM_SANTOS`).
+- **2026-12-15 · Actions fixadas pelo commit, com o Dependabot** ("siga então com sua
+  recomendação se ela exige menos manutenção no código"). Cada `uses:` aponta para o hash
+  do commit, com a versão num comentário. Copiar o código das actions para o repositório
+  foi descartado: daria mais manutenção e mais risco. O Dependabot abre um PR por semana
+  quando sai versão nova, e nada é aplicado sem o usuário.
+- **2026-12-15 · Bateria crítica sem Wi-Fi** (pedido: "execute as melhorias"): com ≤ 2 %
+  (~3,45 V) a placa não liga o rádio, para não reiniciar por brownout e parar o relógio.
+  Ver `firmware/README.md`.
+
 ## Telas: princípios
 
 - **2026-12-15 · As 3 primeiras rodadas de propostas foram recusadas** ("nenhuma está
@@ -68,6 +151,11 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
 - **2026-12-15 · Prévias sempre com o relógio e o status do firmware**: "Por qual motivo
   perdeu o relógio ... mantenha o relogio e infos como já haviamos definido".
 - **2026-12-15 · Sem legendas de faixa** (Ondas · Vento · Maré).
+- **2026-12-15 · Tema claro (fundo branco, desenho preto) nas 3 telas**: "mantém o tema
+  claro". Num e-paper, o tema escuro não economiza bateria: a imagem parada não gasta
+  energia, o refresh custa o mesmo com qualquer imagem, e o consumo vem do ESP32 e do Wi-Fi.
+  O fundo branco também se lê melhor e deixa menos fantasma no refresh parcial. (A dúvida
+  surgiu de uma prévia do `.bin` aberta sem inverter os bits: no `.bin`, bit 1 = preto.)
 
 ## Tela 1 — Surf hoje (`forecast.bin`) · aprovada em 2026-12-15
 
@@ -102,7 +190,15 @@ Imagem: [`telas/surf-hoje.png`](telas/surf-hoje.png).
     branca. A seta pequena (< 8 kt) passou de 10 para 12 px, porque a lateral de 10 px ficava
     quase toda preta e se confundia com o terral. Na Surf 14 dias não se aplica: as setas de
     lá são de swell;
-  - altura dentro das barras (só em algumas); linha AGORA.
+  - altura dentro das barras (só em algumas); linha vertical no agora.
+  - **2026-12-15 · O gráfico anda com a hora** ("simplesmente colocar a linha no gráfico de
+    quando está sendo feita a leitura e o gráfico a cada atualização do aparelho, avançar com
+    a previsão"): começa no bloco de 3 h atual e mostra 16 h. À noite entra o dia seguinte; a
+    meia-noite aparece no eixo com o nome do dia. A melhor janela de amanhã é marcada quando
+    tem nota ≥ 4. O layout é o mesmo.
+  - **2026-12-15 · Só a linha, sem o rótulo "AGORA"** ("Somente a linha é suficiente").
+  - **2026-12-15 · Rótulo de seca/cheia acima do ponto** quando cobriria a altura escrita
+    numa barra ("relocar o dado, colocando ele acima ao invés de em baixo da linha").
 - Alerta de swell: etiqueta contornada "⚠ SWELL QUA 23" ao lado de AGORA (área marcada em
   verde pelo usuário). Só aparece quando há alerta (ver Alertas).
 - Em aberto: com 2 alertas, a tela mostra só o primeiro. Falta confirmar com o usuário.
@@ -184,6 +280,8 @@ Imagem: [`telas/tempo.png`](telas/tempo.png).
   abaixo da temperatura, área sob a linha em pontilhado 25 %, setas de direção **sobre a linha**
   a cada 6 h. A noite deixou de ser pontilhada: só as linhas verticais no pôr e no nascer do sol.
   Recusadas: setas abaixo da linha (amontoado) e linha tracejada.
+- **2026-12-15 · Vento com hora faltando: proposta 1.** A linha é cortada onde falta dado, e
+  uma hora isolada vira um ponto. Não há interpolação, para não inventar vento.
 - **2026-12-15 · Seta preta = terral** também na tela Tempo. A direção precisa fazer sentido em
   relação à praia: seta branca = maral, meio preta = lateral (em teste).
 - ~~**2026-12-15 · Bússola da praia no campo das 24 h**~~: testada (o gráfico perdeu ~45 px de

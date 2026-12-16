@@ -342,10 +342,14 @@ def _today_left(fc: dict) -> tuple[str, dict | None]:
     return f'<div class="left">{"".join(out)}</div>', (win if good else None)
 
 
-def _chart_hoje(fc: dict, win: dict | None) -> str:
-    """Focus day 06h-21h, x=256..768: wind every 3 h on top (arrow size = strength,
-    terral solid, lateral half black, maral white), tide as a 25% area behind the wave bars, one bar per hour
-    (solid inside the best window) with its height every 3 h, 'agora' line."""
+def _chart_hoje(fc: dict, wins: list[dict]) -> str:
+    """16 hours from the current 3 h block (moves with each update), x=256..768: wind every
+    3 h on top (arrow size = strength, terral solid, lateral half black, maral white), tide
+    as a 25% area behind the wave bars, one bar per hour (solid inside a best window that
+    is worth it, today's or tomorrow's) with its height every 3 h, 'agora' line. The new
+    day's name replaces 00h on the axis."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     day = fc.get("day") or {}
     t0, hs = day.get("t0"), day.get("h") or []
     x0, cw = TODAY_X0, TODAY_COL
@@ -374,10 +378,9 @@ def _chart_hoje(fc: dict, win: dict | None) -> str:
         d = _path(pts)
         g.append(f'<path d="{d} L{x1} {base} L{x0} {base} Z" fill="url(#d25t)"/>')
         g.append(f'<path d="{d}" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round"/>')
-    ws = we = None
-    if win and win.get("start") and win.get("end"):
-        ws, we = (win["start"] - t0) / 3600, (win["end"] - t0) / 3600
-    inwin = lambda i: ws is not None and ws <= i < we  # noqa: E731
+    spans = [((w["start"] - t0) / 3600, (w["end"] - t0) / 3600) for w in wins
+             if w and w.get("start") and w.get("end")]
+    inwin = lambda i: any(a <= i < b for a, b in spans)  # noqa: E731
     for i, v in enumerate(hs[:16]):
         if v is None:
             continue
@@ -388,20 +391,30 @@ def _chart_hoje(fc: dict, win: dict | None) -> str:
         else:
             g.append(f'<rect class="crisp bar" x="{bx + 1}" y="{yt + 1}" width="24" height="{bh - 1}" '
                      f'fill="#fff" stroke="#000" stroke-width="2"/>')
+    def value_box(k):  # where the bar's height label of hour k goes (x0, y0, x1, y1)
+        yt = yv(hs[k])
+        return (xc(k) - 15, yt + 3, xc(k) + 15, yt + 19) if base - yt >= 22 else \
+               (xc(k) - 15, yt - 18, xc(k) + 15, yt - 1)
+    vboxes = [value_box(k) for k in range(0, 16, 3) if k < len(hs) and hs[k] is not None]
+    hit = lambda b: any(b[0] < v[2] and v[0] < b[2] and b[1] < v[3] and v[1] < b[3] for v in vboxes)  # noqa: E731
     if len(tide) >= 3 and None not in tide:
         for ts, h, high in _extremes(t0, tide, fc.get("tides") or []):
             k = (ts - t0) / 3600
             if 1.5 <= k <= 15:  # an extreme right at 06h would sit on the first bars
-                from datetime import datetime
-                from zoneinfo import ZoneInfo
                 hhmm = datetime.fromtimestamp(ts, ZoneInfo(fc.get("tz") or "America/Sao_Paulo")).strftime("%Hh%M")
                 x, y = round(x0 + (k + .5) * cw), round(ty(h * 100))
+                # Below the point; if that would cover a bar's height, above it (2026-12-15:
+                # "relocar o dado, colocando ele acima ao invés de em baixo da linha").
+                dy = 5 if not hit((x - 38, y + 5, x + 38, y + 21)) else -24
                 g.append(f'<circle cx="{x}" cy="{y}" r="4" fill="#000" stroke="#fff" stroke-width="2"/>')
-                g.append(f'<rect x="{x - 38}" y="{y + 5}" width="76" height="16" rx="3" fill="#fff"/>')
-                g.append(_text(x, y + 17, f'{"cheia" if high else "seca"} {hhmm}', 12, weight=600))
+                g.append(f'<rect x="{x - 38}" y="{y + dy}" width="76" height="16" rx="3" fill="#fff"/>')
+                g.append(_text(x, y + dy + 12, f'{"cheia" if high else "seca"} {hhmm}', 12, weight=600))
     g.append(f'<line class="crisp" x1="{x0}" y1="{base + .5}" x2="{x1}" y2="{base + .5}" stroke="#000" stroke-width="1"/>')
+    tz = ZoneInfo(fc.get("tz") or "America/Sao_Paulo")
     for k in range(0, 16, 3):
-        g.append(_text(xc(k), base + 15, f"{6 + k:02d}h", 12, weight=600))
+        t = datetime.fromtimestamp(t0 + k * 3600, tz)
+        g.append(_text(xc(k), base + 15, R.DOW_PT[t.weekday()] if t.hour == 0 else f"{t.hour:02d}h", 12,
+                       weight=None if t.hour == 0 else 600))
         if k < len(hs) and hs[k] is not None:
             yt = yv(hs[k])
             if base - yt >= 22:
@@ -414,8 +427,9 @@ def _chart_hoje(fc: dict, win: dict | None) -> str:
     now = fc.get("updated_ts")
     if now and 0 <= (now - t0) / 3600 <= 16:
         nx = round(x0 + ((now - t0) / 3600 + .5) * cw) + .5
-        g.append(f'<line x1="{nx}" y1="56" x2="{nx}" y2="{base}" stroke="#000" stroke-width="1"/>')
-        g.append(_text(nx + 4, 56, "AGORA", 11, "start"))
+        # Only the line (2026-12-15: "Somente a linha é suficiente"); it starts below the
+        # weather strip so it never touches its text.
+        g.append(f'<line x1="{nx}" y1="60" x2="{nx}" y2="{base}" stroke="#000" stroke-width="1"/>')
     return _svg(792, 272, "".join(g))
 
 
@@ -425,7 +439,9 @@ def screen_forecast(fc: dict) -> str:
     x=576..792, y=0..48 stays blank: the ESP32 draws clock, date, Wi-Fi and battery there."""
     hdr = _header(fc, conf_svg(fc.get("confidence")), 240)
     left, win = _today_left(fc)
-    return f'{hdr}{left}{_wx_strip(fc)}{_chart_hoje(fc, win)}{_pager("forecast")}'
+    tmw = fc.get("best_window_tomorrow")  # at night the chart reaches tomorrow morning
+    wins = [win] + ([tmw] if tmw and (tmw.get("score") or 0) >= WINDOW_MIN else [])
+    return f'{hdr}{left}{_wx_strip(fc)}{_chart_hoje(fc, wins)}{_pager("forecast")}'
 
 
 # ---------------------------------------------------------------- 2. surf 14 days
@@ -828,15 +844,22 @@ def _wx_24h(fc: dict) -> list[str]:
         g.append(f'<text class="hv" x="{n(lx)}" y="{n(ly)}" font-size="18" text-anchor="middle">{temps[i]}°</text>')
     # wind lane y 176..212
     wind, wd = (n24.get("wind") or [])[:23], n24.get("wd") or []
-    if wind and all(w is not None for w in wind):
+    present = [w for w in wind if w is not None]
+    if present:  # an hour without data breaks the line there; nothing is interpolated
         top, bot = 176, 212
-        vmax = max(10, max(wind))
-        wp = [(xh(i), bot - w / vmax * (bot - top)) for i, w in enumerate(wind)]
-        d = _path(wp)
-        g.append(f'<path d="{d} L{n(wp[-1][0])} {bot} L{n(wp[0][0])} {bot} Z" fill="url(#n4)"/>')
-        g.append(f'<path d="{d}" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round"/>')
-        i = max(range(len(wind)), key=lambda j: wind[j])
-        x, y = wp[i]
+        vmax = max(10, max(present))
+        yw = lambda w: bot - w / vmax * (bot - top)  # noqa: E731
+        xs = [xh(i) for i in range(len(wind))]
+        for run in R._runs(xs, wind):
+            pts = [(x, yw(w)) for x, w in run]
+            if len(pts) == 1:  # an isolated hour: a dot, no line drawn to absent neighbours
+                g.append(f'<circle cx="{n(pts[0][0])}" cy="{n(pts[0][1])}" r="2.5" fill="#000"/>')
+                continue
+            d = _path(pts)
+            g.append(f'<path d="{d} L{n(pts[-1][0])} {bot} L{n(pts[0][0])} {bot} Z" fill="url(#n4)"/>')
+            g.append(f'<path d="{d}" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round"/>')
+        i = max((j for j in range(len(wind)) if wind[j] is not None), key=lambda j: wind[j])
+        x, y = xs[i], yw(wind[i])
         lab = f"{wind[i]} kt"
         w = text_w(lab, 12)
         lx = min(max(x - w / 2, x0), x1 - w)
@@ -844,8 +867,8 @@ def _wx_24h(fc: dict) -> list[str]:
         g.append(_text(lx, y - 13, lab, 12, "start"))
         for h in range(0, len(wind), 6):
             deg = wd[h // 3] if h // 3 < len(wd) else None
-            if deg is not None:
-                g.append(tlm_arrow(wp[h][0], wp[h][1], deg, wind_kind(deg, fc.get("facing")) or "M", 8, halo=True))
+            if deg is not None and wind[h] is not None:
+                g.append(tlm_arrow(xs[h], yw(wind[h]), deg, wind_kind(deg, fc.get("facing")) or "M", 8, halo=True))
     # rain strip y 226..240
     rain = (n24.get("rain") or [])[:8]
     if any(r is not None for r in rain):

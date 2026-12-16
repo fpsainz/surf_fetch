@@ -113,7 +113,8 @@ def test_wind_every_3h_tide_behind_the_bars_and_now_line():
     assert ">3 kt</text>" in html and ">ONO</text>" in html
     assert html.index('fill="url(#d25t)"') < html.index('class="crisp bar')  # tide drawn first, behind
     assert ">seca 12h59</text>" in html and ">cheia 18h36</text>" in html
-    assert ">AGORA</text>" in html
+    assert ">AGORA</text>" not in html  # only the line (2026-12-15)
+    assert re.search(r'<line x1="[\d.]+" y1="60" x2="[\d.]+" y2="246"', html)
     fc["day"]["w"] = [20] * 16
     fc["day"]["wt"] = ["T"] * 16
     html = H.page("forecast", fc)
@@ -217,7 +218,10 @@ def test_falls_back_to_pillow_and_stops_retrying(monkeypatch):
     a = surf_fetch.render_frames(fc, 792, 272, r)
     b = surf_fetch.render_frames(fc, 792, 272, r)
     assert calls == [1] and "no chromium" in r.error
-    assert a["forecast"].tobytes() == render.render_today(fc).tobytes() == b["forecast"].tobytes()
+    pillow = render.frames(fc, 792, 272)["forecast"]  # the fallback keeps the clock corner blank
+    assert a["forecast"].tobytes() == pillow.tobytes() == b["forecast"].tobytes()
+    px = pillow.convert("L").load()
+    assert not any(px[x, y] < 128 for x in range(576, 792) for y in range(48))
     assert surf_fetch.render_frames(fc, 400, 300, None).keys() == {"forecast"}  # classic: Pillow
 
 
@@ -373,3 +377,54 @@ def test_icons_inline_and_new_fonts_are_served():
     for f in H.FONT_FILES:
         assert (H.FONT_DIR / f).exists()
     assert (H.FONT_DIR / "LICENSE-BarlowCondensed.txt").exists()
+
+
+def test_wind_line_breaks_only_where_hours_are_missing():
+    # 2026-12-15: uma hora sem dado interrompe a linha ali (sem interpolar); antes, a faixa
+    # de vento sumia inteira.
+    fc = fc14()
+    full = H.page("weather", fc)
+    w = fc["next24"]["wind"]
+    for k in (8, 9, 10):
+        w[k] = None
+    gap = H.page("weather", fc)
+    lines = lambda h: len(re.findall(r'<path d="M[^"]*" fill="none" stroke="#000" stroke-width="2" stroke-linejoin', h))  # noqa: E731
+    assert lines(gap) == lines(full) + 1  # the wind line split in two runs
+    assert "kt</text>" in gap
+    fc["next24"]["wind"] = [None] * len(w)
+    assert lines(H.page("weather", fc)) == lines(full) - 1  # no data at all: no wind line
+
+
+def test_chart_moves_with_the_clock_at_night():
+    # 2026-12-15: o gráfico anda a cada atualização (bloco de 3 h atual + 16 h), com a
+    # linha AGORA; a meia-noite mostra o nome do dia; a melhor janela de amanhã que
+    # caia no gráfico fica preta.
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from tests import helpers
+    now = datetime(2026, 12, 15, 20, 10, tzinfo=ZoneInfo("America/Sao_Paulo"))
+    fc = helpers.forecast("morro-do-maluf", days14=True, now=now)
+    assert fc["day"]["t0"] == int(now.replace(hour=18, minute=0).timestamp())
+    t0 = fc["day"]["t0"]
+    fc["best_window_tomorrow"] = {"window": "06h-09h", "start": t0 + 12 * 3600, "end": t0 + 15 * 3600,
+                                  "score": 6.5, "rating": "BOM", "why": "-"}
+    html = H.page("forecast", fc)
+    axis = re.findall(r'y="261"[^>]*>([^<]+)</text>', html)
+    assert axis == ["18h", "21h", "Qua", "03h", "06h", "09h"]
+    assert html.count('class="crisp bar win"') == 3
+    assert re.search(r'<line x1="[\d.]+" y1="60" x2="[\d.]+" y2="246"', html)  # the now line
+
+
+def test_tide_label_moves_above_the_curve_instead_of_covering_a_bar_value():
+    fc = fc14()
+    html = H.page("forecast", fc)
+    labels = re.findall(r'<rect x="(\d+)" y="(-?\d+)" width="76" height="16" rx="3" fill="#fff"/>', html)
+    dots = re.findall(r'<circle cx="(\d+)" cy="(\d+)" r="4" fill="#000"', html)
+    assert labels and len(labels) == len(dots)
+    vals = [(float(x), float(y)) for x, y in re.findall(r'class="hv[^"]*" x="([\d.]+)" y="([\d.]+)"', html)]
+    for (lx, ly), (cx, cy) in zip(labels, dots):
+        lx, ly = int(lx), int(ly)
+        for vx, vy in vals:  # value glyphs span ~vy-11..vy (15 px digits), ~±12 px around vx
+            x_overlap = abs(vx - (lx + 38)) < 38 + 12
+            y_overlap = vy - 11 < ly + 16 and vy > ly
+            assert not (x_overlap and y_overlap), (lx, ly, vx, vy)

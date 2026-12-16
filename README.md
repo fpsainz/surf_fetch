@@ -328,7 +328,11 @@ módulo para calibrar sem mexer na lógica.
 - `live: true` aparece só no bloco cujo vento veio do METAR. Nesse caso `wind_source` vale
   `METAR_SBST` e `metar_age_min` diz a idade da observação. Sem METAR, `wind_source`
   é `ENSEMBLE` (ou `SURFLINE`).
-- `tide_source`: `HARM_SANTOS` (harmônico), `OPEN_METEO` ou `SURFLINE`.
+- `tide_source`: `HARM_SANTOS` (harmônico), `OPEN_METEO`, `SURFLINE` ou `HARM_SANTOS_AJUSTE`.
+  Se o provedor não der ao menos 2 cheias/secas nas primeiras 48 h, a maré não some da
+  tela: entra o harmônico de Santos **ajustado aos pontos que o provedor deu** para aquele
+  pico (deslocamento de até ±2 h, escala e nível por mínimos quadrados, `tides.fit`), ou o
+  harmônico puro se não houver pontos suficientes (`HARM_SANTOS`). O log registra o ajuste.
 - `best_window_today` fica `null` quando não sobra hora diurna hoje.
 - `tides`: as próximas 4 viradas. `tide_trend` no topo é a tendência agora.
 - `time` já vem no fuso do pico. `ts` (epoch UTC) serve para comparar com o NTP.
@@ -489,8 +493,10 @@ headless (Playwright), no padrão de displays e-ink comerciais como o TRMNL
   `templates/screens.css` e rode de novo.
 - **Fallback:** `--engine pillow` desenha as 3 telas com o Pillow (o motor antigo,
   intacto). Se o Chromium ou o Playwright falharem numa execução, o CLI registra um
-  aviso e cai sozinho no Pillow, para nunca deixar de publicar. Os tamanhos clássicos
-  (`400x300`, `800x480`) usam sempre o Pillow.
+  aviso e cai sozinho no Pillow, para nunca deixar de publicar. Em 792x272 o Pillow
+  também deixa em branco o canto do relógio (x=576..792, y=0..48), como pede o contrato
+  com o firmware. O layout dele é o antigo, não o aprovado: serve só para a placa não
+  ficar sem previsão. Os tamanhos clássicos (`400x300`, `800x480`) usam sempre o Pillow.
 
 Há dois layouts, escolhidos pela proporção do frame:
 - **panorâmico**, para largura/altura ≥ 2.6 (o padrão 792x272): gera **três telas**,
@@ -535,21 +541,25 @@ o indicador de página fica só no HTML (escondido), porque o canto é do relóg
      a nota dela for ≥ 4. Abaixo disso, a caixa mostra o **próximo dia bom**
      (`Próximo bom  Sáb 26 · 0,6 m`), ou `Sem dia bom em 14 dias`.
    - Swell agora (`SE 7s`) e a **temperatura da água** (`water_c`), quando houver.
-3. **Gráfico do dia em foco, 06h–21h** (`x=256..768`, 16 colunas de 32 px no grid de
-   pixel):
+3. **Gráfico de 16 h que anda com o relógio** (`x=256..768`, 16 colunas de 32 px no grid
+   de pixel): começa no bloco de 3 h atual, o mesmo do `AGORA` da coluna esquerda, e avança
+   a cada atualização (06h–21h de manhã; 18h–09h às 20h). Na virada do dia, o eixo mostra o
+   nome do dia (`Qua`) no lugar de `00h`, como na tela Tempo:
    - **Vento a cada 3 h**, acima das ondas: seta-ponteiro apontando para onde o vento
      vai, em 3 tamanhos pela força (12/14/18 px para < 8, 8–15, > 15 kt), no mesmo código da
      tela Tempo: **preta no terral**, **metade direita preta na lateral** e branca no
      maral (`day.wt`), com `N kt` e a direção (`SSE`) embaixo.
    - **Ondas:** uma barra por hora (`day.h`); as barras da **melhor janela** ficam
-     pretas (só quando a janela aparece na coluna esquerda). A altura vai **dentro** da
+     pretas: a de hoje (só quando ela aparece na coluna esquerda) e a de amanhã, se ela
+     valer (nota ≥ 4) e cair dentro do gráfico. A altura vai **dentro** da
      barra a cada 3 h (branca na barra preta), ou acima dela se a barra for baixa.
    - **Maré ao fundo:** curva do `day.tide` com área em **pontilhado de 25%** atrás das
      barras, e os extremos marcados com um ponto e `seca 12h59` / `cheia 18h36` (ajustados
      ao horário harmônico de `tides` quando há um a menos de 1 h). O rótulo fica sob o ponto, sobre
-     uma caixa branca que apaga as barras atrás; a curva começa 26 px acima da base para a
+     uma caixa branca que apaga as barras atrás; se ali ele cobrir a altura de uma barra,
+     vai para cima do ponto; a curva começa 26 px acima da base para a
      seca nunca cair sobre a linha do eixo.
-   - Linha vertical `AGORA` na hora da coleta.
+   - Linha vertical na hora da coleta, sem rótulo (só a linha).
    - O motor Pillow (fallback) mantém o desenho anterior, que usa `next24`/`tide_24h`.
 
 **Tela 2: Surf 14 dias (`forecast_14d.bin`), 792x272**: quais dias valem a pena.
@@ -640,6 +650,15 @@ actions também foram para as versões com node24 (`setup-python@v7`,
 Se o checkout voltar a falhar, a alternativa é trocar o passo por um
 `git clone --depth 1` manual. O Git do runner já entende SHA-256.
 
+### Actions fixadas pelo commit (decisão de 2026-12-15)
+
+Todo `uses:` dos dois workflows aponta para o **hash do commit** da action, com a versão num
+comentário (`actions/checkout@3d3c42e… # v7.0.1`). Uma etiqueta como `@v7` pode ser movida
+por quem controla a action; um hash, não. O
+[`.github/dependabot.yml`](.github/dependabot.yml) confere toda segunda-feira e abre um PR,
+com hash e comentário juntos, quando sai uma versão nova. Nada entra sem que você aceite o
+PR. `tests/test_github_files.py` recusa um `uses:` sem hash de 40 caracteres.
+
 ### Ativação (uma vez)
 1. Crie o repositório no GitHub e faça push da branch `main`.
 2. **Settings → Pages → Build and deployment → Source: _GitHub Actions_.**
@@ -681,6 +700,8 @@ Se o checkout voltar a falhar, a alternativa é trocar o passo por um
    que falhou continue servindo o último dado válido, já que o `surf_fetch` não
    sobrescreve um pico com falha. O ESP32 percebe o atraso pelo `updated_ts`.
    - Na primeira execução, um 404 é tratado como "site vazio".
+   - Erros passageiros do Pages (5xx, 429, timeout, conexão) têm até 3 tentativas, com
+     espera crescente, antes de contar como erro.
    - Erro de rede ao restaurar o **histórico** aborta o job, para não publicar um site
      que apagaria meses acumulados.
    - Erro ao restaurar um arquivo de pico só gera aviso.
@@ -694,7 +715,8 @@ Se o checkout voltar a falhar, a alternativa é trocar o passo por um
    registra a falha.
 4. **`python scripts/pages.py finalize`** anexa uma linha por pico ao histórico do mês,
    escreve o `status.json` e o `spots_index.json`, gera o `index.html` (via
-   `scripts/build_index.py`, com uma seção por região) e emite
+   `scripts/build_index.py`, com uma seção por região; um `forecast.json` ilegível vira
+   um cartão "ilegível" em vez de derrubar a publicação) e emite
    `::warning::` na execução para cada alerta.
 5. `upload-pages-artifact` publica `output/`, e o job `deploy` usa `deploy-pages` no
    environment `github-pages`.
@@ -781,13 +803,17 @@ ESP32 que acorda de hora em hora.
 
 ## Calibração offline contra Waves e Surfline (`scripts/calibrate_sp.py`)
 
-Roda na sua máquina (e, para os 2 picos calibrados, toda semana no Actions) e compara a nossa altura de arrebentação com
-a de outros sites, nos mesmos horários:
+Compara a nossa altura de arrebentação com a de outros sites, nos mesmos horários. **Cada
+fonte é coletada uma vez por semana** (decisão de 2026-12-15), num horário em que a previsão
+dela está atualizada. Os pares coletados ficam em `observations/referencias/pairs.csv`, e
+qualquer relatório pode ser refeito com `--report-only`, sem nova requisição aos sites. Só entram
+valores que foram de fato coletados (um horário sem `min`/`max` é descartado, nunca vira 0).
 
 ```bash
 python scripts/calibrate_sp.py                        # todos os picos mapeados, próximos 5 dias
 python scripts/calibrate_sp.py --spots maresias,itamambuca --days 3
 python scripts/calibrate_sp.py --all-runs             # relatório sobre todas as execuções guardadas
+python scripts/calibrate_sp.py --report-only          # mesmo relatório, offline, só com os pares guardados
 ```
 
 - **Nossa previsão:** o mesmo lote do Open-Meteo e o mesmo motor do workflow (atenuação,
@@ -809,19 +835,45 @@ python scripts/calibrate_sp.py --all-runs             # relatório sobre todas a
 - **Educado com os sites:** confere o `robots.txt`, faz uma requisição por vez, espera
   `--delay` s (padrão 6, mínimo 3) + até 2 s aleatórios, usa User-Agent simples
   (`surf-fetch-calibration/1.0`) e guarda as páginas por 3 h em `calibration/cache/`.
+- **Pares coletados** em `observations/referencias/pairs.csv` (versionado; cada coleta
+  acrescenta as suas linhas, ~100 por fonte e por semana, ~8 KB). Cada execução também
+  escreve só as linhas novas em `calibration/new_pairs.csv`. O relatório usa só as rodadas
+  das últimas 8 semanas (`--since-days 56`, padrão; `0` = todas), para não misturar com
+  versões antigas dos modelos. Numa coleta local, faça você o commit do `pairs.csv`.
 - **Saída** em `calibration/` (no `.gitignore`):
   - `comparison.csv`: lado a lado, por horário, nosso motor × Waves × Surfline;
-  - `pairs.csv`: acumula os pares de cada execução;
   - `calibration_report.csv`: viés, MAE, razão mediana e dois `height_factor` sugeridos;
   - `status.json`: o que cada fonte fez (`ok`, `bloqueado (HTTP 403…)`, `leitura manual`).
 - **O script nunca altera o `spots.json`.**
 
-**Workflow semanal** (`.github/workflows/weekly_calibration.yml`): toda segunda às 06h40
-(e sob demanda em *Actions → Weekly calibration → Run workflow*), roda o comparativo só
-para `quebra-mar` e `morro-do-maluf`. Instala apenas o `requests`, publica a tabela no
-resumo da execução e guarda os CSVs e o `status.json` como artifact por 90 dias. Não
-altera o `spots.json` nem publica nada no Pages, e um bloqueio do Surfline não falha a
-execução.
+**Workflow semanal** (`.github/workflows/weekly_calibration.yml`), para `quebra-mar` e
+`morro-do-maluf`:
+
+- **Waves: quarta, 20h40.** O Waves publica uma rodada por dia (a das 00Z). Em 15/12, a
+  página ainda tinha a rodada de 14/12 às 03h04 e já tinha a de 15/12 às 22h41; às 20h40 a
+  rodada do dia já saiu. Cada coleta grava no `status.json` a rodada lida
+  (`ok (rodada 2026121500Z)`), para conferir esse horário com o tempo.
+- **Surfline: quinta, 20h40**, com até **3 novas tentativas, de 6 em 6 h** (sexta 02h40,
+  08h40 e 14h40), porque o Cloudflare dela costuma barrar redes de datacenter. A tentativa
+  que consegue dados deixa um marcador da semana no cache do Actions, e as seguintes
+  pulam. O Surfline não publica o horário das rodadas do LOTUS (só diz que as notas
+  atualizam de hora em hora).
+- Também roda sob demanda (*Run workflow*, escolhendo a fonte).
+- Usa o `requests` e versões fixas do `scrapy`/`scrapy-impersonate`, publica a tabela no
+  resumo da execução e guarda como artifact (90 dias) as linhas novas, os CSVs e o
+  `status.json`. Não altera o `spots.json` nem publica nada no Pages, e um bloqueio do
+  Surfline não falha a execução.
+- **Os pares novos vão para o repositório num job separado, `persist`.** O job da coleta
+  (que roda o scrapy e fala com os sites) só lê o repositório e não guarda a credencial do
+  git. O `persist` é o único com `contents: write`, e só roda quando vieram linhas novas.
+  Ele não instala nada: baixa o `new_pairs.csv` da coleta, roda
+  `scripts/persist_pairs.py` (biblioteca padrão), que confere cada linha (cabeçalho, pico
+  do `spots.json`, fonte, datas, `lead_h` inteiro, alturas entre 0 e 15 m, até 5000 linhas)
+  e recusa o arquivo inteiro se uma estiver errada. Depois faz o commit só de
+  `observations/referencias/pairs.csv`, como `github-actions[bot]` (até 3 tentativas de
+  push, com `pull --rebase`). Um push com o `GITHUB_TOKEN` não dispara os outros
+  workflows. **Antes de um push seu, rode `git pull`**: o bot pode ter feito um commit na
+  semana.
 
 **Absoluto × ancorado.** O Waves **não mede a mesma coisa** que o nosso motor. Nas duas
 sessões conferidas na água (Maluf, 14/12, `observations/log.csv`), o motor acertou
@@ -872,9 +924,11 @@ scripts/build_index.py  index.html de visualização para o Pages (com linha de 
 scripts/pages.py     restore do site anterior (em paralelo) + histórico JSONL + status.json + spots_index.json
 scripts/calibrate_sp.py  calibração contra Waves/Surfline (local, ou semanal no Actions para os 2 picos calibrados)
 scripts/calibration_sources.json  pico -> página do Waves / spotId do Surfline
+scripts/persist_pairs.py  valida e acrescenta os pares de uma coleta ao pairs.csv (job persist)
 fonts/               DejaVu Sans (Pillow), Inter e JetBrains Mono (HTML), com licenças
 .github/workflows/update_forecast.yml  coleta agendada + deploy no GitHub Pages
-.github/workflows/weekly_calibration.yml  comparativo semanal (artifact), sem deploy
+.github/workflows/weekly_calibration.yml  comparativo semanal (artifact) + commit dos pares, sem deploy
+.github/dependabot.yml   PR semanal quando sai versão nova de uma action fixada
 .github/ISSUE_TEMPLATE/surf_log.yml     formulário de observação na água (calibração)
 tests/               pytest (fixtures reais Open-Meteo de 3 e 14 dias, METAR, sintéticas Surfline, tábua DHN,
                      golden do render em tests/fixtures/render_golden.json)

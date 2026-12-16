@@ -16,7 +16,8 @@ source in scripts/calibration_sources.json it:
          recorded (report, status.json, Actions summary) and the run goes on; nothing
          tries to get around it (no browser impersonation, no borrowed cookies).
          --surfline-csv takes Surfline values read by hand in your own browser instead;
-  3. writes calibration/pairs.csv (append, one row per spot/source/valid time),
+  3. appends the pairs to observations/referencias/pairs.csv (versioned: one row per
+     spot/source/valid time; a collection is done once, at most twice) and writes
      calibration/comparison.csv (side by side: ours vs Waves vs Surfline per valid time),
      calibration/calibration_report.csv and calibration/status.json (what each source
      did), and prints the table: mean bias, MAE, median ratio and the suggested
@@ -43,6 +44,7 @@ to the same site, a plain User-Agent, and pages cached for --cache-hours.
   python scripts/calibrate_sp.py                       # every mapped spot, next 5 days
   python scripts/calibrate_sp.py --spots maresias,itamambuca --days 3
   python scripts/calibrate_sp.py --all-runs            # report over every run in pairs.csv
+  python scripts/calibrate_sp.py --report-only         # same report, offline, no new collection
   python scripts/calibrate_sp.py --spots quebra-mar,morro-do-maluf --surfline-csv minhas_leituras.csv
 
 --surfline-csv columns: spot,valid_local,surf_min,surf_max  (valid_local = "2026-12-16 09:00",
@@ -78,6 +80,9 @@ USER_AGENT = "surf-fetch-calibration/1.0"
 WAVES_BASE = "https://www.waves.com.br/surf/ondas/picos/sp/"
 SOURCES_FILE = ROOT / "scripts" / "calibration_sources.json"
 OUT_DIR = ROOT / "calibration"
+# Pairs collected from Waves/Surfline: versioned, so a collection (done once, at most twice)
+# is never repeated just to see the report again (--report-only reads it offline).
+PAIRS_FILE = ROOT / "observations" / "referencias" / "pairs.csv"
 MIN_H = 0.15          # pairs below this (either side) don't enter the ratio: noise dominates
 MIN_PAIRS = 12        # fewer pairs than this: suggestion flagged as weak
 FACTOR_RANGE = (0.3, 3.0)
@@ -136,6 +141,20 @@ class Polite:
         return r.text
 
 
+def _run_ts(run: str | None) -> float:
+    """'2026-12-15T10:00Z' -> unix time; 0 if unreadable (so it falls out of any window)."""
+    try:
+        return datetime.strptime(run or "", "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def waves_run(page: str) -> str | None:
+    """Model run behind a Waves page ("2026121500" = 15/12 00Z): tells how fresh it was."""
+    m = re.search(r'"run":"(\d{10})"', page)
+    return m.group(1) if m else None
+
+
 def parse_waves(page: str, tz: str) -> dict[int, tuple[float, float]]:
     """Waves spot page -> {unix ts: (min, max)}; times in the page are local and naive."""
     m = re.search(r'<script type="application/json" class="wf-chart__data">(.*?)</script>', page, re.S)
@@ -180,12 +199,14 @@ def ours(cfgs: dict[str, dict]) -> dict[str, dict[int, tuple[float, float]]]:
 
 # ------------------------------------------------------------------ analysis
 def pairs_for(spot: str, source: str, mine: dict, ref: dict, now: float, days: float,
-              tz: str, run: str) -> list[dict]:
+              tz: str, run: str, past_days: float = 0) -> list[dict]:
+    """Pairs with lead_h = hours after `now` (the real run time). past_days > 0 also accepts
+    hours before `now` (manual CSV of past observations): their lead_h is negative."""
     zone = ZoneInfo(tz)
     rows = []
     for ts in sorted(set(mine) & set(ref)):
         lead = (ts - now) / 3600
-        if lead < 0 or lead > days * 24:
+        if lead < -past_days * 24 or lead > days * 24:
             continue
         (a, b), (c, d) = mine[ts], ref[ts]
         rows.append({"run_utc": run, "spot": spot, "source": source,
@@ -328,6 +349,13 @@ def main(argv=None) -> int:
     p.add_argument("--delay", type=float, default=6.0, help="seconds between requests to a site (6)")
     p.add_argument("--cache-hours", type=float, default=3.0, help="reuse downloaded pages this long (3)")
     p.add_argument("--all-runs", action="store_true", help="report over every run kept in pairs.csv")
+    p.add_argument("--since-days", type=float, default=56,
+                   help="--all-runs/--report-only: only pairs collected in the last N days (56). "
+                        "Older pairs were computed by an older engine/height_factor; 0 = all")
+    p.add_argument("--report-only", action="store_true",
+                   help="no network at all: rebuild the report from the pairs already collected (--pairs)")
+    p.add_argument("--pairs", type=Path, default=PAIRS_FILE,
+                   help="collected pairs, appended by each collection (default observations/referencias/pairs.csv)")
     p.add_argument("--anchor", default=DEFAULT_ANCHOR,
                    help=f"spot calibrated by field observations ({DEFAULT_ANCHOR}); 'none' disables")
     p.add_argument("--surfline-csv", type=Path,
@@ -352,15 +380,19 @@ def main(argv=None) -> int:
     t_start = time.monotonic()
     run = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     now = time.time()
-    mine = ours(cfgs)
+    if args.report_only and not args.pairs.exists():
+        p.error(f"--report-only: {args.pairs} does not exist yet (run one collection first)")
+    mine = {} if args.report_only else ours(cfgs)  # report-only: no request to any site
     web = Polite(args.delay, args.out / "cache", args.cache_hours)
     manual = read_manual(args.surfline_csv) if args.surfline_csv else None
     surfline_blocked = "surfline" not in use or manual is not None
+    if args.report_only:
+        use = set()
     status = {"run_utc": run, "spots": list(cfgs), "sources": {
         "waves": "desativado" if "waves" not in use else "ok",
         "surfline": ("desativado" if "surfline" not in use else
                      f"leitura manual ({args.surfline_csv.name})" if manual is not None else "ok")}}
-    waves_errors, surfline_pairs = [], 0
+    waves_errors, surfline_pairs, waves_runs = [], 0, set()
     new_rows = []
     for k, cfg in cfgs.items():
         if k not in mine:
@@ -372,11 +404,13 @@ def main(argv=None) -> int:
                 page = web.get_text(WAVES_BASE + src["waves"].strip("/") + "/",
                                     f"waves_{src['waves'].replace('/', '__')}")
                 new_rows += pairs_for(k, "waves", mine[k], parse_waves(page, tz), now, args.days, tz, run)
+                if (wr := waves_run(page)):
+                    waves_runs.add(wr)
             except ProviderError as e:
                 waves_errors.append(f"{k}: {e}")
                 log.warning("%s: waves: %s", k, e)
         if manual is not None and "surfline" in use and k in manual:
-            got = pairs_for(k, "surfline", mine[k], manual[k], now - 14 * 86400, 30, tz, run)
+            got = pairs_for(k, "surfline", mine[k], manual[k], now, 16, tz, run, past_days=14)
             surfline_pairs += len(got)
             new_rows += got
         elif not surfline_blocked and src.get("surfline"):
@@ -395,21 +429,37 @@ def main(argv=None) -> int:
                 log.warning("surfline: %s -> no more Surfline requests this run", e)
     if waves_errors:
         status["sources"]["waves"] = f"falhou em {len(waves_errors)}: " + "; ".join(waves_errors)[:300]
-    if status["sources"]["surfline"] == "ok" and not surfline_pairs:
+    if waves_runs and status["sources"]["waves"] == "ok":
+        status["sources"]["waves"] = f"ok (rodada {', '.join(sorted(waves_runs))}Z)"
+    if args.report_only:
+        status["sources"] = {s: f"sem coleta nova (--report-only, pares de {args.pairs.name})"
+                             for s in ("waves", "surfline")}
+    elif status["sources"]["surfline"] == "ok" and not surfline_pairs:
         status["sources"]["surfline"] = "sem spotId do Surfline para estes picos"
 
     args.out.mkdir(parents=True, exist_ok=True)
-    pairs_path = args.out / "pairs.csv"
-    fresh = not pairs_path.exists()
-    with pairs_path.open("a", newline="") as fh:
+    pairs_path = args.pairs
+    if new_rows:  # only what was really collected is kept (no empty or invented rows)
+        pairs_path.parent.mkdir(parents=True, exist_ok=True)
+        fresh = not pairs_path.exists()
+        with pairs_path.open("a", newline="") as fh:
+            w = csv.DictWriter(fh, PAIR_FIELDS)
+            if fresh:
+                w.writeheader()
+            w.writerows(new_rows)
+    # This run's pairs alone, for the workflow job that commits them (scripts/persist_pairs.py).
+    args.out.mkdir(parents=True, exist_ok=True)
+    with (args.out / "new_pairs.csv").open("w", newline="") as fh:
         w = csv.DictWriter(fh, PAIR_FIELDS)
-        if fresh:
-            w.writeheader()
+        w.writeheader()
         w.writerows(new_rows)
     rows = new_rows
-    if args.all_runs:
+    if args.all_runs or args.report_only:
         with pairs_path.open() as fh:
             rows = [r for r in csv.DictReader(fh) if r["spot"] in cfgs]
+        if args.since_days > 0:
+            cut = datetime.now(timezone.utc).timestamp() - args.since_days * 86400
+            rows = [r for r in rows if _run_ts(r.get("run_utc")) >= cut]
 
     report = []
     for k, cfg in cfgs.items():
@@ -427,7 +477,7 @@ def main(argv=None) -> int:
         w = csv.DictWriter(fh, REPORT_FIELDS)
         w.writeheader()
         w.writerows(report)
-    comp = comparison(new_rows)
+    comp = comparison(rows if args.report_only else new_rows)
     with (args.out / "comparison.csv").open("w", newline="") as fh:
         w = csv.DictWriter(fh, COMPARE_FIELDS)
         w.writeheader()

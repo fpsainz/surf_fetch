@@ -38,6 +38,8 @@ static void test_parse_http_date() {
   CHECK_EQ(parseHttpDate("Tue, 15 Dec 2026 08:44:18 BRT"), 0);
   CHECK_EQ(parseHttpDate("Tue, 15 Dec 2026 08:44 GMT"), 0);
   CHECK_EQ(parseHttpDate("Tue, 15 Dec 2026 25:44:18 GMT"), 0);
+  CHECK_EQ(parseHttpDate("Tue, 15 Dec 2026 -5:-1:-1 GMT"), 0);  // negativos
+  CHECK_EQ(parseHttpDate("Tue, 15 Dec 2026 08:-4:18 GMT"), 0);
   CHECK_EQ(parseHttpDate("Tuesday, 15-Dec-26 08:44:18 GMT"), 0);  // RFC 850: não usado
 }
 

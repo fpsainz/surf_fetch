@@ -81,3 +81,36 @@ def test_inverse_barometer_and_build():
     assert plain["anomaly"] is False and low_p["anomaly"] is True
     assert [h for _, h in low_p["tide_series"]] == pytest.approx([h + 0.10 for _, h in plain["tide_series"]])
     assert plain["tide_series"][1][0] - plain["tide_series"][0][0] == 1800
+
+
+def test_fit_recovers_shift_scale_and_level():
+    from surf import tides as T
+    t0 = 1797300000
+    pts = [(t0 + h * 3600, 0.8 * T.predict(t0 + h * 3600 + 40 * 60, z0=0.0) + 0.55) for h in range(48)]
+    p = T.fit(pts)
+    assert abs(p["dt"] - 40 * 60) <= 3 * 60 and abs(p["a"] - 0.8) < 0.01 and abs(p["b"] - 0.55) < 0.01
+    assert p["rmse_m"] < 0.005
+    tb = T.build_fitted(t0, t0 + 24 * 3600, p)
+    assert len(tb["tides"]) >= 3  # ~4 high/low waters a day
+
+
+def test_fit_needs_enough_points():
+    from surf import tides as T
+    assert T.fit([]) is None
+    assert T.fit([(0, 1.0), (3600, 1.1), (7200, 1.2)]) is None
+
+
+def test_pipeline_falls_back_to_fitted_harmonic_when_provider_has_no_extremes():
+    import surf_fetch as SF
+    from surf import tides as T
+    t0 = 1797300000
+    hours = [{"ts": t0 + h * 3600} for h in range(72)]
+    pts = [(t0 + h * 3600, 0.9 * T.predict(t0 + h * 3600 - 30 * 60, z0=0.0) + 0.7) for h in range(0, 72, 6)]
+    res = {"source": "open-meteo", "hours": hours, "tide_series": pts, "tides": []}
+    assert SF.apply_tide_model({}, res) == "HARM_SANTOS_AJUSTE"
+    assert len(res["tides"]) >= 8 and len(res["tide_series"]) > len(pts)
+    res = {"source": "open-meteo", "hours": hours, "tide_series": [], "tides": []}
+    assert SF.apply_tide_model({}, res) == "HARM_SANTOS"
+    ok = {"source": "open-meteo", "hours": hours, "tide_series": pts,
+          "tides": [{"ts": t0 + 6 * 3600, "type": "HIGH", "h": 1.2}, {"ts": t0 + 12 * 3600, "type": "LOW", "h": 0.3}]}
+    assert SF.apply_tide_model({}, ok) == "OPEN_METEO" and len(ok["tides"]) == 2  # provider kept

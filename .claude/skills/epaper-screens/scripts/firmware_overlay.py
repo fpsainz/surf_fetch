@@ -64,8 +64,11 @@ def _status(px, xr, base, sync, batt=3):
     return x
 
 
-def overlay(img: Image.Image, clock=True, hm="07:40", date="ter 15/12", sync="07:35") -> Image.Image:
-    """clock=True: canto do relógio (x=576..792, y=0..48); False: só o status (y=0..24)."""
+def overlay(img: Image.Image, clock=True, hm="07:40", date="ter 15/12", sync="07:35",
+            digits=True) -> Image.Image:
+    """clock=True: canto do relógio (x=576..792, y=0..48); False: só o status (y=0..24).
+    digits=False: modo "sem relógio" escolhido no celular (16/12/2026): o canto fica só com
+    a data e o status, sem a hora grande."""
     img = img.convert("L").copy()
     px = img.load()
     if not clock:
@@ -81,5 +84,7 @@ def overlay(img: Image.Image, clock=True, hm="07:40", date="ter 15/12", sync="07
     dw = _adv("InterSemi12", date)
     _text(px, "InterSemi12", right - dw, 21, date)
     sx = _status(px, right, 38, sync)
+    if not digits:
+        return img
     _text(px, "BarlowClock34", min(right - dw, sx) - 10 - _adv("BarlowClock34", hm), 38, hm)
     return img

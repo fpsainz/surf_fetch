@@ -10,6 +10,7 @@ import html
 import json
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("forecast.json", "forecast.bin", "forecast.png", "forecast.bmp",
@@ -62,7 +63,13 @@ def card(key: str, spot: dict, outdir: Path) -> str:
     fc_path = d / "forecast.json"
     if not fc_path.exists():
         return f'<div class="card"><h2>{name}</h2><p class="meta">sem dados ainda</p></div>'
-    fc = json.loads(fc_path.read_text())
+    try:  # um JSON restaurado corrompido custa só este cartão, não a publicação inteira
+        fc = json.loads(fc_path.read_text())
+        if not isinstance(fc, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError, UnicodeDecodeError):
+        return f'<div class="card"><h2>{name}</h2><p class="meta">forecast.json ilegível</p></div>'
+    href = html.escape(quote(key))
     best = fc.get("best_window_today") or fc.get("best_window_tomorrow")
     meta = [f"atualizado {html.escape(str(fc.get('updated', '?'))[:16].replace('T', ' '))}",
             f"fonte {html.escape(str(fc.get('source')))}",
@@ -78,18 +85,28 @@ def card(key: str, spot: dict, outdir: Path) -> str:
         stem, ext = f.rsplit(".", 1)
         tag = {"forecast": "", "forecast_14d": "14D ", "weather": "TEMPO "}.get(stem, stem + " ")
         return f"{tag}{ext.upper()}"
-    links = " ".join(f'<a href="{key}/{f}">{link_label(f)}</a>' for f in FILES if (d / f).exists())
-    img = "".join(f'<figure><figcaption>{cap}</figcaption><img src="{key}/{stem}.png" alt="{cap}: {name}"></figure>'
+    links = " ".join(f'<a href="{href}/{f}">{link_label(f)}</a>' for f in FILES if (d / f).exists())
+    img = "".join(f'<figure><figcaption>{cap}</figcaption><img src="{href}/{stem}.png" alt="{cap}: {name}"></figure>'
                   for stem, cap in SCREENS if (d / f"{stem}.png").exists())
     return (f'<div class="card"><h2>{name}</h2><p class="meta">{" · ".join(meta)}</p>'
             f'{alert}{img}<p class="links">{links}</p></div>')
+
+
+def safe_card(key: str, spot: dict, outdir: Path) -> str:
+    """card() that never raises: a forecast.json with an unexpected shape costs one card."""
+    try:
+        return card(key, spot, outdir)
+    except (KeyError, TypeError, AttributeError, ValueError) as e:
+        print(f"index: {key}: {type(e).__name__}: {e}", file=sys.stderr)
+        name = html.escape(spot.get("name", key))
+        return f'<div class="card"><h2>{name}</h2><p class="meta">forecast.json ilegível</p></div>'
 
 
 def main(outdir: Path = ROOT / "output", spots_file: Path = ROOT / "spots.json") -> Path:
     spots = {k: v for k, v in json.loads(spots_file.read_text()).items() if not k.startswith("_")}
     regions: dict[str, list[str]] = {}
     for k, v in spots.items():  # sections in order of first appearance in spots.json
-        regions.setdefault(v.get("region") or "Outros", []).append(card(k, v, outdir))
+        regions.setdefault(v.get("region") or "Outros", []).append(safe_card(k, v, outdir))
     body = "\n".join(f'<h2 class="region">{html.escape(r)} <small>({len(cs)})</small></h2>'
                      f'<div class="grid">{"".join(cs)}</div>' for r, cs in regions.items())
     page = f"""<!DOCTYPE html>

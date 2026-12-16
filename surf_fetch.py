@@ -136,7 +136,30 @@ def apply_tide_model(cfg: dict, res: dict) -> str:
         return "HARM_SANTOS" if name == "santos_harmonic" else name.upper()
     if name:
         log.warning("unknown tide_model %r: using provider curve", name)
+    if res.get("hours") and _too_few_extremes(res):
+        # The provider gave (almost) no high/low waters: rather than a screen without the
+        # tide, the Santos harmonic fitted to whatever points of this spot's own curve came
+        # (shift, scale and level by least squares), or the plain harmonic if none did.
+        ts = [h["ts"] for h in res["hours"]]
+        p = tides.fit(res.get("tide_series") or [])
+        if p:
+            tb = tides.build_fitted(min(ts), max(ts) + 3600, p)
+            res["tide_series"], res["tides"] = tb["tide_series"], tb["tides"]
+            log.warning("tide: provider gave %s extremes; harmonic fitted to %d points "
+                        "(shift %+d min, scale %.2f, rmse %.2f m)", "no" if not res["tides"] else "few",
+                        p["n"], p["dt"] // 60, p["a"], p["rmse_m"])
+            return "HARM_SANTOS_AJUSTE"
+        tb = tides.build(min(ts), max(ts) + 3600, z0=cfg.get("tide_z0_m"))
+        res["tide_series"], res["tides"] = tb["tide_series"], tb["tides"]
+        log.warning("tide: provider gave no usable tide; plain Santos harmonic")
+        return "HARM_SANTOS"
     return "SURFLINE" if res["source"] == surfline.SOURCE else "OPEN_METEO"
+
+
+def _too_few_extremes(res: dict) -> bool:
+    """Fewer than 2 high/low waters in the first 48 h (a normal day has ~4)."""
+    t0 = min(h["ts"] for h in res["hours"])
+    return sum(1 for e in res.get("tides") or [] if t0 <= e["ts"] < t0 + 48 * 3600) < 2
 
 
 def collect(cfg: dict, provider: str) -> tuple[dict, list[str]]:

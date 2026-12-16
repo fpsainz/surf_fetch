@@ -10,6 +10,12 @@ from surf.http import ProviderError
 from tests.helpers import ROOT
 
 TZ = "America/Sao_Paulo"
+
+
+@pytest.fixture(autouse=True)
+def _pairs_in_tmp(tmp_path, monkeypatch):
+    """Tests never append fixture pairs to the real observations/referencias/pairs.csv."""
+    monkeypatch.setattr(C, "PAIRS_FILE", tmp_path / "pairs_default.csv")
 # Synthetic page with the same embedded block the Waves spot pages carry.
 PAGE = """<html><body><div class="wf-chart">
 <script type="application/json" class="wf-chart__data">[
@@ -136,3 +142,52 @@ def test_manual_surfline_csv(tmp_path, monkeypatch):
     assert st["sources"]["surfline"] == "leitura manual (leituras.csv)"
     nine = next(r for r in (tmp_path / "comparison.csv").read_text().splitlines() if "09:00" in r)
     assert nine.endswith(",0.6,0.5,0.8")
+
+
+def test_pairs_for_manual_window_keeps_real_lead():
+    # CSV manual: aceita 14 dias para trás e 16 para frente, com lead_h medido do agora real
+    # (antes, o agora deslocado 14 dias somava +336 h a todo lead_h).
+    at = lambda h: ts(0) + h * 3600  # noqa: E731
+    now = at(48)
+    mine = {at(h): (0.5, 1.0) for h in (24, 48, 60)}
+    ref = {at(h): (0.6, 1.1) for h in (24, 48, 60)}
+    rows = C.pairs_for("x", "surfline", mine, ref, now, 16, TZ, "r", past_days=14)
+    assert [r["lead_h"] for r in rows] == [-24, 0, 12]
+    assert C.pairs_for("x", "surfline", mine, ref, now, 16, TZ, "r") == rows[1:]
+
+
+def test_report_only_uses_saved_pairs_without_network(tmp_path, monkeypatch):
+    import csv as _csv
+    import requests
+
+    def no_net(*a, **k):
+        raise AssertionError("--report-only must not touch the network")
+    monkeypatch.setattr(C, "ours", no_net)
+    monkeypatch.setattr(requests.Session, "get", no_net)
+    pairs = tmp_path / "pairs.csv"
+    with pairs.open("w", newline="") as fh:
+        w = _csv.DictWriter(fh, C.PAIR_FIELDS)
+        w.writeheader()
+        for h in range(14):
+            w.writerow({"run_utc": "2026-12-15T10:00Z", "spot": "morro-do-maluf", "source": "waves",
+                        "valid_local": f"2026-12-16 {h:02d}:00", "lead_h": 20 + h, "ours_min": 0.4,
+                        "ours_max": 0.6, "ours_mid": 0.5, "ref_min": 1.0, "ref_max": 1.0, "ref_mid": 1.0})
+    before = pairs.read_text()
+    rc = C.main(["--report-only", "--pairs", str(pairs), "--out", str(tmp_path / "out"),
+                 "--spots", "morro-do-maluf", "--since-days", "0"])
+    assert rc == 0
+    assert pairs.read_text() == before  # nothing appended
+    report = list(_csv.DictReader((tmp_path / "out" / "calibration_report.csv").open()))
+    assert report and report[0]["pairs"] == "14"
+    st = json.loads((tmp_path / "out" / "status.json").read_text())
+    assert all("sem coleta nova" in v for v in st["sources"].values())
+
+
+def test_report_only_without_pairs_file_fails_cleanly(tmp_path):
+    with pytest.raises(SystemExit):
+        C.main(["--report-only", "--pairs", str(tmp_path / "nada.csv"), "--out", str(tmp_path)])
+
+
+def test_waves_run_is_read_from_the_page():
+    assert C.waves_run('x"run":"2026121500","bounds":[]') == "2026121500"
+    assert C.waves_run("<html></html>") is None

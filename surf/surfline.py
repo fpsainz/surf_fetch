@@ -115,7 +115,8 @@ def parse_forecast(wave: dict, wind: dict, tides: dict) -> dict:
     trows = ((tides or {}).get("data") or {}).get("tides") or []
     series = sorted((t["timestamp"], t["height"] * tf) for t in trows if t.get("height") is not None)
     extremes = [{"ts": t["timestamp"], "type": t["type"].upper(), "h": t["height"] * tf}
-                for t in trows if str(t.get("type", "")).upper() in ("HIGH", "LOW")]
+                for t in trows if str(t.get("type", "")).upper() in ("HIGH", "LOW")
+                and t.get("height") is not None]
     return {"hours": hours, "tide_series": series, "tides": extremes}
 
 

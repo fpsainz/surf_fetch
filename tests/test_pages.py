@@ -194,3 +194,64 @@ def test_status_tolerates_forecast_without_updated_ts(tmp_path):
     s = st["spots"]["quebra-mar"]
     assert s["age_min"] is None and not s["ok_this_run"]
     assert "quebra-mar: forecast.json sem updated_ts" in st["warnings"]
+
+
+def _http_error(code):
+    import urllib.error
+    return urllib.error.HTTPError("https://x", code, "err", {}, None)
+
+
+class _Resp:
+    def __init__(self, data):
+        self.data = data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.data
+
+
+def test_download_retries_transient_errors(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(req, timeout):
+        calls.append(req.full_url)
+        if len(calls) < 3:
+            raise _http_error(502)
+        return _Resp(b"ok")
+    monkeypatch.setattr(pages.urllib.request, "urlopen", fake)
+    assert pages.download("https://x", "a.json", tmp_path / "a.json", sleep=lambda s: None)
+    assert len(calls) == 3 and (tmp_path / "a.json").read_bytes() == b"ok"
+
+
+def test_download_404_and_permanent_errors_do_not_retry(tmp_path, monkeypatch):
+    import pytest
+    calls = []
+
+    def fake(req, timeout, code=[404]):
+        calls.append(1)
+        raise _http_error(code[0])
+    monkeypatch.setattr(pages.urllib.request, "urlopen", fake)
+    assert pages.download("https://x", "a", tmp_path / "a", sleep=lambda s: None) is False
+    assert len(calls) == 1
+    fake.__defaults__[0][0] = 403
+    with pytest.raises(Exception):
+        pages.download("https://x", "a", tmp_path / "a", sleep=lambda s: None)
+    assert len(calls) == 2
+
+
+def test_download_gives_up_after_the_last_try(tmp_path, monkeypatch):
+    import pytest
+    calls = []
+
+    def fake(req, timeout):
+        calls.append(1)
+        raise _http_error(503)
+    monkeypatch.setattr(pages.urllib.request, "urlopen", fake)
+    with pytest.raises(Exception):
+        pages.download("https://x", "a", tmp_path / "a", sleep=lambda s: None)
+    assert len(calls) == pages.DOWNLOAD_TRIES

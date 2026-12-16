@@ -68,3 +68,14 @@ def test_cloudflare_block_is_provider_error():
 def test_html_200_is_provider_error():
     with pytest.raises(ProviderError, match="non-JSON"):
         get_json(FakeSession(FakeResp(200, "text/html")), "https://x")
+
+
+def test_parse_forecast_skips_tide_extreme_without_height():
+    import copy
+    tides = copy.deepcopy(S.TIDES)
+    rows = tides["data"]["tides"]
+    first = next(t for t in rows if t["type"].upper() in ("HIGH", "LOW"))
+    first["height"] = None
+    r = surfline.parse_forecast(S.wave(), S.wind(), tides)
+    assert len(r["tides"]) == 5
+    assert all(t["h"] is not None for t in r["tides"])

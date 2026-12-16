@@ -41,6 +41,8 @@ HISTORY_DIR = "history"
 HISTORY_INDEX = f"{HISTORY_DIR}/index.json"
 HISTORY_NAME = re.compile(r"^forecasts_\d{4}-\d{2}\.jsonl$")  # the only names we ever write
 RESTORE_WORKERS = 8  # spot files are independent: ~30 spots x 10 files in parallel
+DOWNLOAD_TRIES = 3   # a transient 5xx/429/timeout from Pages is retried before it counts
+DOWNLOAD_BACKOFF_S = 2.0
 SPOTS_INDEX = "spots_index.json"
 STALE_MIN = 180      # data older than this is flagged (hourly schedule -> 3 missed runs)
 FAIL_ALERT = 3       # consecutive failed fetches that deserve attention
@@ -63,18 +65,33 @@ def history_keys(spots_file: Path) -> list[str]:
             if not k.startswith("_") and isinstance(v, dict) and v.get("history")]
 
 
-def download(base_url: str, rel: str, dest: Path, timeout: float = 20) -> bool:
-    """True if saved, False if the site doesn't have it (404). Other errors raise.
+def _transient(e: Exception) -> bool:
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code == 429 or e.code >= 500
+    return isinstance(e, (urllib.error.URLError, TimeoutError, ConnectionError))
+
+
+def download(base_url: str, rel: str, dest: Path, timeout: float = 20,
+             tries: int = DOWNLOAD_TRIES, sleep=time.sleep) -> bool:
+    """True if saved, False if the site doesn't have it (404). Other errors raise, after
+    DOWNLOAD_TRIES attempts for transient ones (5xx, 429, timeouts, connection errors).
     A query string busts the Pages CDN cache (max-age=600)."""
-    url = f"{base_url.rstrip('/')}/{rel}?cb={int(time.time())}"
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "surf-fetch/1.0"}),
-                                    timeout=timeout) as r:
-            data = r.read()
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return False
-        raise
+    for attempt in range(1, tries + 1):
+        url = f"{base_url.rstrip('/')}/{rel}?cb={int(time.time())}"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "surf-fetch/1.0"}),
+                                        timeout=timeout) as r:
+                data = r.read()
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return False
+            if attempt == tries or not _transient(e):
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if attempt == tries or not _transient(e):
+                raise
+        sleep(DOWNLOAD_BACKOFF_S * attempt)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
     return True
