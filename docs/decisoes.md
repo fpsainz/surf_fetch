@@ -180,6 +180,83 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
   - **Atualização (2026-12-16):** os picos ficam **lado a lado** ("a divisão da tela deve
     ser na horizontal e não vertical"; confirmado: um à esquerda, outro à direita). Usar a
     proposta "inicialmente", mas "ela ainda deve ter seu layout refinado e melhorado".
+  - **Requisitos (2026-12-16):** "não use barras para a altura das onda, use curvas, deve
+    ser representado a intensidade dos ventos tambem"; "a tela deve manter os padrões já
+    definidos nas outras telas". Mockups mostrados (aguardando escolha), todos com a mesma
+    metade de cima (nome, veredito, altura, caixa da janela, swell), curva de 16 h com a
+    mesma escala e o mesmo eixo nos dois lados, janela boa em preto sob a curva e altura só
+    no pico. Muda só o vento: **A** setas por intensidade acima da curva, como na Surf hoje
+    (preferida pela crítica); **B** linha de vento numa faixa própria, como na Tempo;
+    **C** faixa de tons por hora, como a faixa de chuva da Tempo, com setas.
+  - **Ajustes pedidos (2026-12-16):** "as setas devem estar acima do gráfico das ondas e
+    elas poderiam seguir uma linha pontilhada, os gráficos das ondas ficaria melhor com as
+    medidas registradas, tente incluir as oscilações das marés". → Linha pontilhada de vento
+    acima das ondas (a altura da linha é a força), com as setas sobre ela a cada 3 h e o kt
+    só no máximo. As setas ficaram em 9/11/13 px nesta tela para caber na faixa. Altura das
+    ondas escrita a cada 3 h sobre a curva. Maré testada de 2 jeitos: atrás das ondas, como
+    na Surf hoje (T1, descartada pela crítica: a maré se confunde com a curva das ondas
+    quando o mar está pequeno), e numa faixa própria abaixo das ondas, só a linha e a hora
+    da seca e da cheia (T2, mostrada ao usuário, aguardando aprovação).
+  - ~~T2~~ **recusada (2026-12-16):** "a curva não representa muito bem variação, deve ter
+    outra forma de informar a cheia e seca de forma mais simples ... que não carregue de
+    mais a imagem"; "a linha do vento também não apresenta muita variação, ter a informação
+    da máxima, não responde qual é a variação". → Maré sem curva, só ▲ cheia / ▼ seca com
+    a hora. Vento com o kt a cada 3 h ("kt" só no primeiro). Nova rodada de 3 variações:
+    **V1** setas por força e kt embaixo, maré numa linha sob as horas (no ponto da hora);
+    **V2** linha pontilhada de vento, maré no cabeçalho (os 2 próximos extremos), swell na
+    linha do veredito; **V3** linha pontilhada de vento e maré sob as horas. Aguardando
+    escolha. Uma versão com a maré em linhas verticais no gráfico foi descartada pela
+    crítica (sujava o gráfico).
+  - **V3 escolhida como base, com ajustes (2026-12-16), só para esta tela** ("Essas
+    alterações são somente para essa tela! não carregue as alterações definidas aqui para
+    as outras telas"): sai a caixa da melhor janela / próximo bom; o swell (direção e
+    período) sobe para a linha do veredito, alinhado à direita; o espaço vai para o gráfico
+    das ondas, e a altura passa a ser escrita **dentro da curva** ("a altura das ondas não
+    poderia estar dentro da curva?"). Quando a onda é baixa demais para caber o número, ele
+    fica acima da linha. Testadas: V3a (área branca sob a curva) e V3b (área pontilhada,
+    números em etiquetas brancas). Aguardando escolha.
+  - **Ajustes (2026-12-17), só nesta tela:** a linha de maré com as 3 horas "fica com
+    muitos números amontoados" → a maré vira só ▲ (cheia) / ▼ (seca) sobre o eixo das horas,
+    na hora exata, sem o horário escrito. O swell fica **alinhado pela base** com o veredito
+    e a altura, não centralizado. As setas "dão rápida leitura ... contudo parecem estar
+    carregando muito a tela" → testadas X (setas a cada 3 h, menores) e Y (setas a cada
+    6 h no tamanho normal, pontos nas outras horas), as duas a partir da V3b. Aguardando
+    escolha.
+  - **Escolhas do usuário (2026-12-17), só nesta tela:** área **branca** sob a curva com a
+    altura dentro (V3a); maré só com ▲/▼ no eixo, sem horário; swell alinhado pela base com
+    o veredito ("ficou bom"); setas **menores a cada 3 h** (X: "funciona bem"). O kt fica
+    **logo abaixo de cada seta, acompanhando a linha**: o kt numa linha fixa, desalinhado
+    das setas, foi recusado ("não ficou bom, antes estava melhor"). Versão Z (junção dessas
+    escolhas) mostrada, aguardando aprovação.
+  - **Ajustes na Z (2026-12-17):** o ▲/▼ da maré volta a ficar **acima do eixo, sem
+    cortar a linha** ("estava melhor quando as setas não cortavam a linha do eixo"). Tamanho
+    das setas em teste ("teste com essa variável, e teste variando o tamanho das setas de
+    acordo com a intensidade dos ventos"): Z1 com 3 tamanhos e mínimo maior (10/12/14 px),
+    Z2 com tamanho contínuo pela força (8 px com 0 kt até 16 px com 25 kt). **Escolhida a
+    Z1** ("Z1 ficou melhor"). Antes de implementar, o usuário pediu sugestões de melhoria e
+    de informações que podem entrar.
+  - **Pedidos sobre as sugestões (2026-12-17), só nesta tela:**
+    - **Gráfico só com sol** ("pode mostrar somente no horário de sol (nascer e pôr).
+      Depois do pôr do sol começar a mostrar o próximo dia"): vai da hora cheia antes do
+      nascer à hora cheia depois do pôr. Depois do pôr do sol mostra o dia seguinte, com o
+      nome do dia ("Qui") no começo do eixo. Na implementação, o pipeline precisa publicar
+      as horas de sol do dia seguinte inteiro (o `day` de hoje cobre só 16 h).
+    - **Referência de altura** no gráfico: linhas de 1 px a cada 0,5 m, com "0,5 · 1 m ·
+      1,5" à esquerda do gráfico. A área branca da onda cobre as linhas sob a curva.
+    - **Confiança** (CONF ●●●) sob o nome, como na Surf hoje. O usuário perguntou por que
+      3 níveis e não 5 (explicação dada na conversa: são só 2 modelos, ECMWF e GFS, e 4
+      critérios de divergência; 5 níveis seriam precisão falsa).
+    - **Força do swell** ("FORÇA FRACA/MÉDIA/FORTE/PESADA", `power_label`) acima de
+      direção e período.
+    - Testes feitos: dia, noite (dia seguinte), limites (CLÁSSICO 2,0 m, nomes longos, 4
+      marés, vento faltando) e o mesmo pico nos dois lados.
+    - ~~Referência de altura~~ **retirada** ("ficou ruim, pode retirar").
+    - À noite, o nome do dia seguinte ("Qui") toma o lugar do primeiro rótulo de hora, como
+      a meia-noite na Surf hoje.
+- **2026-12-17 · Portal: o mesmo pico não pode ser escolhido duas vezes** ("Implemente
+  isso"). Cada lista desativa no celular o pico escolhido na outra; o `/save` já recusava os
+  dois iguais e continua recusando. Gravado na placa em 2026-12-17 ("sim, grava o firmware
+  na placa").
 
 - **2026-12-16 · Botão MENU (proposta, aguardando aprovação das imagens):** clique abre a
   lista dos 30 picos no próprio aparelho (o rotativo move o cursor, o clique escolhe, o EXIT

@@ -229,6 +229,15 @@ String panelCard() {
   h += spotSelect("spot0", panel.spot[0]);
   h += F("<label for=spot1>Pico 2</label>");
   h += spotSelect("spot1", panel.spot[1]);
+  // O mesmo pico não pode ser escolhido nas duas listas: cada uma desativa o pico escolhido
+  // na outra. Uma opção já selecionada nunca é desativada (o navegador não a enviaria). O
+  // /save recusa os dois iguais de qualquer forma.
+  h += F("<script>(function(){var a=document.getElementById('spot0'),"
+         "b=document.getElementById('spot1');"
+         "function d(x,y){for(var i=0;i<x.options.length;i++){var o=x.options[i];"
+         "o.disabled=o.value==y.value&&o.value!=x.value}}"
+         "function s(){d(a,b);d(b,a)}"
+         "a.addEventListener('change',s);b.addEventListener('change',s);s()})()</script>");
   h += F("<label for=every>Troca das telas (5h30 às 22h)</label><select id=every name=every>");
   for (int m : rotation::OPTIONS_MIN) {
     h += "<option value=" + String(m) + (m == panel.everyMin ? " selected" : "") + ">";

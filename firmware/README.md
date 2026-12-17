@@ -75,7 +75,8 @@ dormir.
 
 **Picos, troca das telas e relógio pelo celular** (decisões de 2026-12-15 e 16): a página de
 configuração (a mesma do Wi-Fi) tem o cartão **Painel**, com o Pico 1 e o Pico 2 (entre os
-30 do `spots.json`), o intervalo da troca automática (10, 15, 20, 30 min ou 1 h) e o
+30 do `spots.json`; cada lista desativa o pico escolhido na outra, e o salvamento recusa os
+dois iguais), o intervalo da troca automática (10, 15, 20, 30 min ou 1 h) e o
 **relógio no canto**: a cada minuto, a cada 5 min ou sem relógio (o canto fica com a data, o
 Wi-Fi com a hora da última atualização e a bateria). Com o relógio a cada minuto, a chave
 **"De 5 em 5 min à noite (22h às 5h30)"** economiza bateria quando ninguém olha (ligada por
