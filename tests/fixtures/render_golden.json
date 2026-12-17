@@ -12,7 +12,7 @@
  "morro-do-maluf_792x272_14d": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "029ada8930e940a452fff7a9ad830b67bb2b673dedb88c3b4836b969a9fcd4ea"
+  "sha256": "b8937b7e4f716ec736882116f0dad2e12591575f24fe7b5546ff1a686fbde8a4"
  },
  "morro-do-maluf_792x272_weather": {
   "bytes": 26928,
@@ -27,17 +27,17 @@
  "quebra-mar_400x300": {
   "bytes": 15000,
   "pillow": "13.0.0",
-  "sha256": "4208a0123890e685e53839a4c7781aee4525538530e7293905829e55c25e311b"
+  "sha256": "bc4a631e5f637af4460fc5ab3eccd6df8629a0b7530997279550d93dbcab4a4e"
  },
  "quebra-mar_792x272_alert_14d": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "4fb07bd6fff1718526ec7fa4c319f451a8690af54b3284f7e132131ddd0a6555"
+  "sha256": "3d2136209eaa838db883c38c3b88a0db283cde37d8192897b8776c5d544c5efa"
  },
  "quebra-mar_792x272_alert_live": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "299d51591f7890f2e967bf3243118a2f799b05838913452de3a538e7069f460c"
+  "sha256": "7ba5f37166fb845b6a43550927c9fd039d34195acca7a22918ef1761c2750e6a"
  },
  "quebra-mar_792x272_no_weather": {
   "bytes": 26928,
@@ -47,7 +47,7 @@
  "quebra-mar_792x272_no_weather_14d": {
   "bytes": 26928,
   "pillow": "13.0.0",
-  "sha256": "99ba8c51109cc27a84d6b02262d88e8d0ec693d8578be3109fd9ec1f4104d5a4"
+  "sha256": "29568d2e5efb8225a672666671d3f5e329d7bea627b62accdd092f9010fa67ea"
  },
  "quebra-mar_792x272_no_weather_weather": {
   "bytes": 26928,

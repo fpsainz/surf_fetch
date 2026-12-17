@@ -170,6 +170,13 @@ def run_cli(tmp_path, monkeypatch, live=None, args=()):
     monkeypatch.setitem(surf_fetch.PROVIDERS, "surfline", _blocked)
     monkeypatch.setitem(surf_fetch.PROVIDERS, "openmeteo", lambda cfg: om_result())
     monkeypatch.setattr(metar, "live_wind", lambda *a, **k: live)
+
+    class FrozenDatetime(surf_fetch.datetime):  # a hora das fixtures, não a do relógio
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+
+    monkeypatch.setattr(surf_fetch, "datetime", FrozenDatetime)
     out = tmp_path / "forecast.json"
     assert surf_fetch.main(["--out", str(out), *args]) == 0
     return json.loads(out.read_text())

@@ -65,10 +65,18 @@ def test_14d_best_day_count_and_no_quality_words():
     assert f'<span class="big">{len(good)}</span><span class="txt">dias que valem<br>o surf' in html
     assert html.count('class="crisp bar win"') == len(good)  # solid bars = days worth it
     assert '<span class="big">Dom 27</span>' in html  # the best of them
-def test_condition_scale_has_4_levels():
-    assert [H.level(v) for v in (None, 1.0, 3.9, 4.0, 5.9, 6.0, 7.9, 8.0, 9.5)] == [
-        (0, "--"), (1, "RUIM"), (1, "RUIM"), (2, "REGULAR"), (2, "REGULAR"), (3, "BOM"), (3, "BOM"),
-        (4, "MUITO BOM"), (4, "MUITO BOM")]
+def test_condition_scale_is_the_engine_scale():
+    assert [H.level(v) for v in (None, 1.9, 2.0, 3.9, 4.0, 5.9, 6.0, 7.9, 8.0, 9.5)] == [
+        (0, "--"), (1, "FLAT"), (2, "RUIM"), (2, "RUIM"), (3, "REGULAR"), (3, "REGULAR"),
+        (4, "BOM"), (4, "BOM"), (5, "CLÁSSICO"), (5, "CLÁSSICO")]
+
+
+def test_long_level_shrinks_the_best_window_box():
+    fc = fc14()
+    fc["best_window_today"] = dict(fc.get("best_window_today") or {}, window="09h-12h", score=9.0)
+    assert '<div class="wbox long">' in H.page("forecast", fc)
+    fc["best_window_today"]["score"] = 7.0  # BOM: tamanho normal
+    assert '<div class="wbox">' in H.page("forecast", fc)
 def test_screen1_hero_weather_and_uv():
     fc = fc14()
     html = H.page("forecast", fc)

@@ -37,6 +37,8 @@ svg .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoi
                border-radius: 4px; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .today .wbox span { font-weight: 600; font-size: 13px; }
 .today .wbox b { font-weight: 700; font-size: 15px; }
+.today .wbox.long { padding: 0 7px; gap: 5px; }
+.today .wbox.long b { font-size: 14px; }
 .today .facts { position: absolute; left: 16px; top: 233px; display: flex; gap: 22px; }
 .today .facts span { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 18px; white-space: nowrap; }
 .today .wxs { position: absolute; left: 250px; top: 6px; width: 310px; height: 40px; display: flex; align-items: center; }

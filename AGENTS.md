@@ -104,8 +104,8 @@ o design system, a rubrica de crítica e os scripts. O essencial:
 ## Motor e dados
 
 - Nota de 0 a 10. O motor (`surf/quality.py::RATINGS`) usa FLAT < 2, RUIM < 4, REGULAR < 6,
-  BOM < 8 e CLÁSSICO. As telas (`surf/render_html.py::level`) usam 4 níveis: RUIM < 4,
-  REGULAR < 6, BOM < 8 e MUITO BOM.
+  BOM < 8 e CLÁSSICO. As telas (`surf/render_html.py::level`) usam a mesma
+  escala (decisão de 16/12/2026).
 - A melhor janela de hoje só aparece se a nota for ≥ 4 (`render_html.WINDOW_MIN`). Abaixo
   disso a tela mostra o próximo dia bom.
 - Alertas de swell: só para picos nos dias 8–14 (`ALERT_MIN_DAYS = 7`), todos os que houver

@@ -35,6 +35,9 @@ ENERGY_COEF = 0.49             # rho*g^2/(64*pi) in kW/m: deep-water power per m
 POWER_LABELS = ((2.0, "FRACA"), (8.0, "MÉDIA"), (20.0, "FORTE"), (math.inf, "PESADA"))
 RATINGS = ((2.0, "FLAT"), (4.0, "RUIM"), (6.0, "REGULAR"), (8.0, "BOM"), (math.inf, "CLÁSSICO"))
 SUB_MIN_CAP = 2.5
+# FLAT pela altura (16/12/2026): abaixo de FLAT_FRACTION do mínimo surfável o mar é flat
+# qualquer que seja o vento ou a maré; a nota vai de 0 a FLAT_CAP, proporcional à altura.
+FLAT_FRACTION, FLAT_CAP = 0.5, 1.9
 SLACK_M_PER_H = 0.04
 TREND_PT = {"RISING": "ENCHENDO", "FALLING": "VAZANDO", "SLACK": "PARADA"}
 WIND_PT = {"Offshore": "Terral", "Onshore": "Maral", "Cross-shore": "Lateral"}
@@ -248,6 +251,9 @@ def final_score(*, h: float, period: float | None, energy: float, clean: int,
     score = 10 * base * (0.35 + 0.65 * clean / 100)
     if h < min_s:
         score = min(score, SUB_MIN_CAP)
+    flat_h = FLAT_FRACTION * min_s
+    if h < flat_h:
+        score = min(score, FLAT_CAP * h / flat_h)
     return round(clamp(score, 0, 10), 1)
 
 

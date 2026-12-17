@@ -1425,8 +1425,7 @@ static String portalDiagnostics() {
   out += "\n";
 
   const int8_t b = batteryPercent();
-  out += b < 0 ? String("Bateria: não medida (sem divisor no IO9)") : "Bateria: " + String(b) + "%";
-  out += "\n";
+  if (b >= 0) out += "Bateria: " + String(b) + "%\n";  // sem divisor no IO9, a linha some
 
   const uint8_t rs = prefs.getUChar("crash_rs", 0);
   out += "Última falha: ";

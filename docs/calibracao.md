@@ -34,6 +34,10 @@ ajustar os parâmetros pela estatística dessas variações, para a previsão re
 Um script de avaliação (ainda a criar) fará essa conta a cada lote; os ajustes continuam dependendo do OK do
 usuário.
 
+Na mesma rodada, conferir a escala da nota (decisão de 16/12/2026): CLÁSSICO com período
+curto (1,6 m, 7 s, terral → 8,1) e BOM com maral (1,6 m, 13 s, maral 12 kt → 6,4) parecem
+otimistas. Candidatos: período mínimo de ~10 s para CLÁSSICO e penalidade maior do maral.
+
 ## Hipóteses em aberto (5 observações, 2026-12-15)
 
 - Os modelos globais subestimam a brisa marinha das tardes de verão: o METAR deu SE 6–9 kt e
@@ -45,3 +49,16 @@ usuário.
   primeiro suspeito a reavaliar quando houver 10–15 observações.
 - O Waves dá alturas cerca de 2× maiores que as vistas no Maluf. Por isso ele só serve para
   diferenças relativas entre picos (`calibrate_sp.py`, modo ancorado no Maluf).
+
+## Lote de 16/12/2026 (8 observações)
+
+- Altura: o motor errou no máximo 0,1 m nas três observações (0,2–0,5 m vistos).
+- Nota: o motor deu 2,5 nas três (limite abaixo do mínimo surfável); o vídeo indicou 1, 3 e
+  1. O limite de 2,5 não separa um mar sem condição de um mar fraco mas surfável.
+- 08h47: o METAR mediu terral (280°, 5 kt) e o modelo previu maral 2 kt, de novo a favor
+  da hipótese do terral da manhã.
+- 12h52: a chuva tirou todo mundo da água com vento fraco (METAR variável, 2 kt). A chuva
+  não entra na nota.
+- Vídeo de análise de gráficos de outro site (Windguru filmado da tela) **não entra na
+  calibração**: é previsão, não observação. Serve só para comparar com o mar dos dias
+  seguintes. Nas notas do `log.csv`, texto neutro, sem as frases do surfista.

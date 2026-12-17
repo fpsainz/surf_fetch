@@ -91,7 +91,7 @@ novo. A lista dos picos é gerada do `spots.json` por `tools/make_spots_list.py`
 
 **Diagnóstico da placa no portal** (16/12/2026): no rodapé da página de configuração, o
 bloco recolhível "Diagnóstico da placa" mostra a data do firmware, a última atualização (e se
-deu certo), o sinal do Wi-Fi da última conexão, a bateria (quando há o divisor no IO9) e a
+deu certo), o sinal do Wi-Fi da última conexão, a bateria (só quando há o divisor no IO9; sem ele a linha não aparece) e a
 última falha (travamento, watchdog ou queda de tensão, com a hora). Serve para conferir a
 saúde da placa sem o cabo USB. O sinal só é gravado na NVS quando muda 3 dBm ou mais, e a
 falha só quando acontece.

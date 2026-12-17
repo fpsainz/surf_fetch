@@ -177,6 +177,33 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
   de ondas à direita, com a mesma escala e o mesmo eixo de horas). A versão em colunas lado a
   lado perdeu na crítica (barras espremidas, eixos separados, faixa de tempo repetindo a tela
   Tempo). Falta o usuário aprovar e decidir se entra como 4ª tela ou no lugar de outra.
+  - **Atualização (2026-12-16):** os picos ficam **lado a lado** ("a divisão da tela deve
+    ser na horizontal e não vertical"; confirmado: um à esquerda, outro à direita). Usar a
+    proposta "inicialmente", mas "ela ainda deve ter seu layout refinado e melhorado".
+
+- **2026-12-16 · Botão MENU (proposta, aguardando aprovação das imagens):** clique abre a
+  lista dos 30 picos no próprio aparelho (o rotativo move o cursor, o clique escolhe, o EXIT
+  cancela; o pico escolhido substitui o da tela atual); segurar 2 s abre a tela de 2 picos.
+  Pergunta do usuário: "Selecionar o pico pela tela do device é possível? Dá para usar esse
+  botão para isso?"
+
+- **2026-12-16 · Telas com a escala do motor: FLAT, RUIM, REGULAR, BOM, CLÁSSICO** ("use a
+  escala do motor"). Antes o aparelho usava 4 níveis (RUIM, REGULAR, BOM, MUITO BOM). Os
+  limites não mudaram (< 2, < 4, < 6, < 8, ≥ 8). Pesquisa antes da escolha: no Brasil, a escala
+  fixa mais vista é RUIM/REGULAR/BOM (surfreport.com.br, com intermediários como "regular
+  para bom"); FLAT e CLÁSSICO aparecem nos boletins (Waves, Surfguru) e são do dialeto do
+  surf. Opções recusadas: FLAT/FRACO/SURFÁVEL/BOM/CLÁSSICO e um 6º nível ÉPICO. A caixa
+  "★ Melhor … · CLÁSSICO" usa 14 px para não encostar no gráfico.
+
+- **2026-12-16 · FLAT pela altura** ("sim, corrija o FLAT pela altura agora"). Antes, mesmo
+  com 5 cm de onda, terral e maré ideal davam nota 2,2–2,5 (RUIM): FLAT só saía com vento ou
+  maré ruins. Agora, abaixo da **metade do `min_surfable_m`** do pico (0,20 m no Quebra-Mar,
+  ~0,22 m no Maluf) a nota vai de 0 a 1,9, proporcional à altura, qualquer que seja o vento
+  ou a maré (`quality.FLAT_FRACTION`, `FLAT_CAP`). Entre a metade e o mínimo continua o
+  limite de 2,5 (RUIM).
+  - **Ficam para a calibração** (com as 10–15 observações): CLÁSSICO com período curto
+    (1,6 m, 7 s, terral e maré ideal dão 8,1) e BOM com maral (1,6 m, 13 s, maral de 12 kt
+    dão 6,4). Ideias: período mínimo de ~10 s para CLÁSSICO e penalidade maior do maral.
 
 - **2026-12-16 · Respostas à análise do projeto:**
   - **Memória da placa:** sem cartão micro-SD. As gravações na memória interna ficam muito
@@ -193,7 +220,8 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
     mexer só no `facing` deles em `spots.json`): Astúrias 150→95°, Camburi 185→175°,
     Boiçucanga 190→205°, Paúba 200→243°, pelo eixo da faixa de areia no OSM. A atenuação
     do swell foi recentrada no mesmo molde dos outros picos.
-  - **Diagnóstico da placa no portal** ("parece ser uma boa melhoria").
+  - **Diagnóstico da placa no portal** ("parece ser uma boa melhoria"). Sem o divisor no
+    IO9, a linha da bateria não aparece ("não precisa dessa linha").
   - **Ferramentas de vídeo** corrigidas. O processo continua: rodar e depois o usuário
     apaga o vídeo.
   - Linhas duplicadas do histórico: a mais recente de cada pico e hora fica, e as antigas
@@ -229,7 +257,7 @@ Imagem: [`telas/surf-hoje.png`](telas/surf-hoje.png).
 - **2026-12-15 · Sem dia e hora da coleta** sob o nome ("Ter 15/12 07:40"); fica só `CONF ●●●`.
   A hora do sync já aparece no canto do firmware.
 - Coluna da esquerda: "AGORA · 06–09h", depois o veredito em palavras (RUIM, REGULAR, BOM,
-  MUITO BOM), depois a altura de agora (faixa em m).
+  MUITO BOM; desde 16/12/2026, a escala do motor: FLAT, RUIM, REGULAR, BOM, CLÁSSICO), depois a altura de agora (faixa em m).
 - **Melhor janela só em dia que vale a pena** (nota ≥ 4): "★ Melhor 09h–12h · BOM". Em dia
   ruim ela não aparece; no lugar vem "Próximo bom Sáb 26 · 0,6 m" ou "Sem dia bom em 14
   dias". "Não acredito ser necessário o veredito de melhor janela de hoje em dias muito ruins".

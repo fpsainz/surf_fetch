@@ -27,6 +27,7 @@ from PIL import Image
 
 from . import model
 from . import render as R
+from .quality import RATINGS
 
 log = logging.getLogger(__name__)
 
@@ -200,11 +201,12 @@ def _pager(screen: str, color="#000") -> str:
 
 
 # ---------------------------------------------------------------- 1. surf today & 24 h
-LEVELS = ((4.0, "RUIM"), (6.0, "REGULAR"), (8.0, "BOM"), (float("inf"), "MUITO BOM"))  # Waves-style scale
+# Mesma escala do motor (decisão de 16/12/2026): FLAT < 2, RUIM < 4, REGULAR < 6, BOM < 8, CLÁSSICO.
+LEVELS = RATINGS
 
 
 def level(score) -> tuple[int, str]:
-    """4-step condition scale from the 0-10 score: 1 RUIM .. 4 MUITO BOM (0 = unknown)."""
+    """Condition scale of the engine from the 0-10 score: 1 FLAT .. 5 CLÁSSICO (0 = unknown)."""
     if score is None:
         return 0, "--"
     return next((k + 1, name) for k, (lim, name) in enumerate(LEVELS) if score < lim)
@@ -333,7 +335,9 @@ def _today_left(fc: dict) -> tuple[str, dict | None]:
         d, lab = _next_good(fc)
         box = (f'<span>Próximo bom</span><b>{e(lab)} · {dec(d.get("surf_max"))} m</b>' if d
                else '<span>Sem dia bom em 14 dias</span>')
-    out.append(f'<div class="wbox">{box}</div>')
+    # CLÁSSICO e REGULAR são longos: a caixa encolhe 1 px para não encostar no gráfico.
+    long_ = good and len(level(win["score"])[1]) >= 7
+    out.append(f'<div class="wbox{" long" if long_ else ""}">{box}</div>')
     sw = " ".join(t for t in (b.get("swell_card") or "", f"{b['period']}s" if b.get("period") else "") if t) or "--"
     bits = [f'<span>{icon("waves", 20, "bold")}{e(sw)}</span>']
     if fc.get("water_c") is not None:

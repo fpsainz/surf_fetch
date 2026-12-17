@@ -167,6 +167,19 @@ def test_sub_min_capped_even_if_perfect():
     assert s <= 2.5 and Q.rating(s) in ("FLAT", "RUIM")
 
 
+def test_flat_by_height_whatever_the_wind_and_tide():
+    # Abaixo de metade do mínimo surfável é FLAT, mesmo com terral, maré ideal e período longo.
+    for h in (0.0, 0.05, 0.1, 0.19):
+        s = Q.final_score(h=h, period=13, energy=Q.energy_kj(h, 13), clean=100, tide_s=1.0, min_s=0.4)
+        assert Q.rating(s) == "FLAT", (h, s)
+    # A nota cresce com a altura (5 cm < 15 cm) e a metade do mínimo já sai do FLAT.
+    lo, hi = (Q.final_score(h=h, period=13, energy=Q.energy_kj(h, 13), clean=100, tide_s=1.0, min_s=0.4)
+              for h in (0.05, 0.15))
+    assert lo < hi
+    s = Q.final_score(h=0.2, period=13, energy=Q.energy_kj(0.2, 13), clean=100, tide_s=1.0, min_s=0.4)
+    assert Q.rating(s) == "RUIM"
+
+
 def test_classic_day():
     s = Q.final_score(h=1.4, period=12, energy=Q.energy_kj(1.4, 12), clean=100, tide_s=1.0, min_s=0.4)
     assert s >= 8 and Q.rating(s) == "CLÁSSICO"

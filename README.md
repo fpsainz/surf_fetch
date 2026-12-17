@@ -79,7 +79,7 @@ anterior desse pico **não** é sobrescrito, então o ESP32 continua com o últi
 |---|---|
 | `surfline_spot_id` | `spotId` de 24 caracteres. Com ele o coletor chama `wave`/`wind`/`tides`/`conditions` direto, sem `/search/site` (a chave antiga `surfline_id` ainda é aceita) |
 | `facing` | para onde a praia "olha" (graus, rumo ao mar). Vento vindo do mar (±45°) é `Onshore`, da terra (±45°) é `Offshore`, e o resto é `Cross-shore` |
-| `min_surfable_m` | abaixo dessa altura efetiva a nota fica limitada a 2.5 (FLAT/RUIM), mesmo com terral perfeito |
+| `min_surfable_m` | abaixo dessa altura efetiva a nota fica limitada a 2.5 (RUIM), mesmo com terral perfeito; abaixo da metade dela é `FLAT` (nota de 0 a 1.9, proporcional à altura) |
 | `directional_attenuation` | setores `[min°, max°, fator]` da direção do swell (de onde vem). Limites inclusivos em graus inteiros (a direção é arredondada); vale o primeiro que casar; `min > max` atravessa o norte (ex.: `[340, 20, f]`) |
 | `attenuation_default` | fator para qualquer ângulo fora dos setores |
 | `ideal_tide` | faixa de maré boa (`min_m`/`max_m`, no datum já corrigido) e tendência preferida `RISING`/`FALLING`/`ANY` |
@@ -158,7 +158,9 @@ módulo para calibrar sem mexer na lógica.
 5. **Nota (`score`, 0–10):**
    `10 × (0.40·tamanho + 0.35·(período+energia) + 0.25·maré) × (0.35 + 0.65·limpeza)`.
    A limpeza multiplica a nota, então mar mexido derruba qualquer ondulação. Abaixo de
-   `min_surfable_m` a nota é limitada a 2.5. Rótulos: `FLAT` < 2, `RUIM` < 4,
+   `min_surfable_m` a nota é limitada a 2.5; abaixo da metade dele o mar é **FLAT** pela
+   altura, qualquer que seja o vento ou a maré (nota de 0 a 1.9, proporcional à altura;
+   `FLAT_FRACTION`, `FLAT_CAP`). Rótulos: `FLAT` < 2, `RUIM` < 4,
    `REGULAR` < 6, `BOM` < 8, `CLÁSSICO`.
 6. **Maré:** interpolação na série horária. Tendência `ENCHENDO`/`VAZANDO`/`PARADA`
    (|Δ| < 4 cm/h). Dentro de `ideal_tide` vale 1.0, caindo linearmente até 0 a 50 cm fora
@@ -535,7 +537,7 @@ o indicador de página fica só no HTML (escondido), porque o canto é do relóg
    - `AGORA · 06–09h` e, quando há alerta, uma etiqueta contornada `⚠ SWELL QUA 23` ao
      lado (os detalhes ficam na tela 2). O vento medido pelo METAR entra no cálculo, sem
      selo na tela. Abaixo, o **veredito** gigante
-     (`RUIM`, `REGULAR`, `BOM`, `MUITO BOM`; nota < 4, < 6, < 8, ≥ 8) e a **altura
+     (`FLAT`, `RUIM`, `REGULAR`, `BOM`, `CLÁSSICO`; nota < 2, < 4, < 6, < 8, ≥ 8: a mesma escala do motor) e a **altura
      agora** (`0,2–0,3 m`), com vírgula decimal.
    - **Melhor janela de hoje** numa caixa contornada (`★ Melhor 09h–12h · BOM`), só se
      a nota dela for ≥ 4. Abaixo disso, a caixa mostra o **próximo dia bom**
