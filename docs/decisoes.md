@@ -77,6 +77,14 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
     "pancadas, 31 mm", 95%);
   - de dia, o tempo presente do METAR (chuva, garoa, trovoada ou nuvens) decide o "agora".
   O layout das telas não mudou.
+- **2026-12-17 · Fontes de onda: nada muda até o vídeo de 22/12** ("teste tudo e veja o que
+  mais se aproxima da realidade"; "ok, atualize o que precisar"). O Waves e o Surfline
+  preveem 0,6–0,9 m para o Maluf em terça 22/12; o motor, 0,3–0,4 m. Testes contra os 10
+  vídeos: em mar pequeno todas as variações ficam a até 0,1 m entre si; nenhuma chega a
+  0,9 m em 22/12. A nota do Waves segue o vento e não serve de comparação. A orientação do
+  pico (145°) está certa. O motor, a mistura de ondas e o `spots.json` ficam como estão;
+  candidatos para depois do vídeo: período do MFWAM tratado como médio (×1,25) e entrada
+  de ondas tirada ao largo. Detalhes em `docs/calibracao.md`.
 
 ## Firmware e aparelho
 
