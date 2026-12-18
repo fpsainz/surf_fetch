@@ -11,7 +11,7 @@ gráficos) e já gera **três telas** 1-bit prontas para o display: **Surf hoje*
 ```
 GitHub Actions (1h de dia / 3h de madrugada)
   └─> surf_fetch.py --all --provider openmeteo --render --size 792x272
-        Open-Meteo MFWAM+WW3 / ECMWF+GFS ────┐
+        Open-Meteo MFWAM+WW3 / ECMWF+ICON ───┐
         METAR SBST (vento ao vivo, ≤90 min) ─┼─> quality ─> output/<pico>/forecast.json (~4 KB)
         Maré harmônica Santos (FEMAR) ───────┤                              forecast.bin, forecast_14d.bin, weather.bin (26 928 B cada)
         (Surfline só manual, via CLI) ·······┘                              forecast.png, forecast_14d.png, weather.png (para ver no navegador)
@@ -86,7 +86,7 @@ anterior desse pico **não** é sobrescrito, então o ESP32 continua com o últi
 | `tide_model` | `santos_harmonic` usa a maré harmônica de Santos; sem o campo, vale a curva do provider |
 | `tide_z0_m` | *(opcional)* nível médio sobre o zero da DHN no modelo harmônico (padrão 0.77) |
 | `tide_datum_offset` | metros somados à maré do Open-Meteo (nível médio) para aproximar o Zero Hidrográfico, usado quando o harmônico está desligado |
-| `metar` / `metar_max_age_min` | estação METAR cujo vento substitui o do bloco atual se a observação tiver até N minutos (padrão 90) |
+| `metar` / `metar_max_age_min` | estação METAR cujo vento substitui o do bloco atual (e corrige as 3 h seguintes) e cujo tempo presente decide o céu de agora, se a observação tiver até N minutos (padrão 90) |
 | `swell_attenuation` | *(legado)* fator único, usado quando não há setores |
 | `history` | *(opcional)* `true` = o pico ganha uma linha por execução no histórico do Pages; só os calibrados com observações |
 | `region` | grupo do pico (`Baixada e Guarujá`, `Litoral Sul`, `Bertioga e São Sebastião`, `Ubatuba`), usado no `index.html` e no `spots_index.json` |
@@ -176,9 +176,10 @@ módulo para calibrar sem mexer na lógica.
    de pico, ex.: `Swell SSE 8s • Lateral 2kt • Maré enchendo`.
 8. **Panorama de 14 dias (`daily_forecast`):** uma entrada por dia, a partir de hoje.
    - **Clima:** temperatura mín/máx, condição, probabilidade de chuva, UV máximo e umidade
-     média, do resumo diário do Open-Meteo (ECMWF 60% / GFS 40%). O código de tempo vem
-     do ECMWF, porque código não se tira média. O **UV vem só do GFS**, porque o
-     `ecmwf_ifs025` devolve nulos em Santos (12/2026).
+     média, do resumo diário do Open-Meteo (ECMWF 9 km 60% / GFS 40%; o vento do dia, de
+     ECMWF + ICON). O código de tempo vem do ECMWF, porque código não se tira média, mas
+     tem de **concordar com a chuva** (`openmeteo.coherent_code`, ver "Coerência do céu").
+     O **UV vem só do GFS**, porque o ECMWF devolve nulos em Santos (12/2026).
    - **UV (`uv_label`):** faixas da OMS: 0–2 `BAIXO`, 3–5 `MOD`, 6–7 `ALTO`,
      8–10 `M.ALTO`, 11+ `EXTR`.
    - **Onda:** do dia, só horas com luz. `surf_max` é a maior altura efetiva; `period`,
@@ -226,7 +227,7 @@ módulo para calibrar sem mexer na lógica.
   "tides": [ {"time": "12:59", "ts": 1797353940, "type": "SECA", "h": 0.68} ],
   "confidence": "MEDIA",
   "wind_source": "METAR_SBST",
-  "models_used": ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"],
+  "models_used": ["best_match", "ncep_gfswave025", "ecmwf_ifs", "icon_global", "gfs_seamless"],
   "tide_source": "HARM_SANTOS",
   "tide_trend": "VAZANDO",
   "best_window_today": {"window": "11h-15h", "start": 1797343200, "end": 1797357600,
@@ -370,12 +371,25 @@ aí as chaves perdem o sufixo e ficam ambíguas.
 |---|---|---|
 | Ondas EU | `best_match` | no litoral de SP resolve para Météo-France **MFWAM** (`ecmwf_wam025` só devolve nulos nesta célula costeira) |
 | Ondas US | `ncep_gfswave016` → `ncep_gfswave025` | o WW3 0.16° **não cobre Santos** (HTTP 400 "No data"), então o coletor cai para o 0.25° global e registra o usado em `models_used` |
-| Vento EU / US | `ecmwf_ifs025` / `gfs_seamless` | velocidade, direção, rajada e `pressure_msl` |
+| Vento | `ecmwf_ifs` (9 km) + `icon_global` (13 km), 50/50 | velocidade, direção, rajada e `pressure_msl`; o ICON cobre ~8 dias, depois só o ECMWF |
+| Tempo | `ecmwf_ifs` + `gfs_seamless`, 60/40 | temperatura, céu, chuva (volume e chance), nuvens, umidade; UV só do GFS |
 
-- **Combinação:** 60% EU / 40% US. Altura e período em média linear, direções em média
-  vetorial. Antes da média, os swells dos dois modelos são **pareados por direção**,
-  porque cada modelo rotula primário/secundário pela própria altura em mar aberto.
-- **Confiança** (`quality.confidence`), comparando EU × US hora a hora. Conta 1 ponto
+- **Combinação das ondas:** 60% EU / 40% US. Altura e período em média linear, direções
+  em média vetorial. Antes da média, os swells dos dois modelos são **pareados por
+  direção**, porque cada modelo rotula primário/secundário pela própria altura em mar aberto.
+- **Por que ICON + ECMWF 9 km no vento** (decisão de 17/12/2026): contra o vento medido
+  no SBST (15/11–17/12/2026, 342 h), o erro do vetor foi 4,1 kt, contra 4,7 kt da mistura
+  anterior (ECMWF 0,25° + GFS). O resultado se repetiu nas duas metades do período. O
+  workflow `wind_skill.yml` refaz essa conta toda segunda-feira (`scripts/wind_skill.py`)
+  e mostra a tabela no resumo da execução; trocar modelos continua sendo decisão do usuário.
+- **Coerência do céu** (`openmeteo.coherent_code`): o código de tempo do ECMWF só mostra
+  chuva se a chuva for sustentada pelos dados: com menos de 0,1 mm/h (1 mm/dia, no
+  resumo diário) e chance abaixo de 50%, ou com os modelos discordando e chance abaixo de
+  20%, vira o céu pela cobertura de nuvens. No sentido contrário, um código seco com
+  chuva provável (≥ 50%) e volume que conta pega o código de chuva do GFS. Caso real de
+  17/12: o ECMWF dava "garoa fraca" por 0,03 mm/h com 0% de chance.
+- **Confiança** (`quality.confidence`), comparando os dois modelos de onda e os dois de
+  vento hora a hora. Conta 1 ponto
   cada: altura bruta com diferença > 0.35 m, período dominante no pico > 3 s, vento > 6 kt.
   Terral num modelo e Maral no outro conta 2, desde que os dois tenham ≥ 5 kt (abaixo
   disso a direção é ruído). 0 pontos = `ALTA`, 1 = `MEDIA`, 2 ou mais = `BAIXA`.
@@ -385,22 +399,33 @@ aí as chaves perdem o sufixo e ficam ambíguas.
   As horas em que um modelo devolve nulo são descartadas **daquele membro**, então a
   cauda fica só com o GFS-Wave, sem ser misturada com zero. Nessa cauda a confiança não
   compara ondas, e por isso o alerta limita a confiança pela antecedência.
-- **Clima:** a mesma chamada de vento traz `temperature_2m` e `weather_code` por hora e
-  o resumo diário: máx/mín, probabilidade de chuva, código, vento máximo e direção
+- **Clima:** a mesma chamada (os três modelos de uma vez) traz por hora temperatura,
+  sensação, código de tempo, chuva (mm e chance), nuvens, umidade e UV, e o resumo
+  diário: máx/mín, chance e volume de chuva, nuvens, código, vento máximo e direção
   dominante.
 - **Limitação:** as alturas são de células oceânicas de ~5–25 km. A atenuação
   direcional do perfil faz a ponte até a arrebentação.
 
-### METAR SBST: vento real no bloco atual (`surf/metar.py`)
+### METAR SBST: vento e tempo medidos (`surf/metar.py`)
 `https://aviationweather.gov/api/data/metar?ids=SBST&format=json`, da Base Aérea de
 Santos (Guarujá), entre os dois picos.
 - **Trava de frescor:** a observação só vale com **até 90 min** (`metar_max_age_min`) e
   não pode estar no futuro. A base não opera 24/7: no teste real às 20h39, o último
   boletim era das 18h (158 min) e foi descartado.
 - Qualquer falha de rede ou de formato devolve `None`, e o vento multi-modelo continua.
-- Quando vale, substitui o vento **só do bloco atual**, que é reclassificado contra o
-  `facing` do pico.
-- `VRB` e calmaria viram direção `null`.
+- Quando vale, substitui o vento **do bloco atual** (`live: true`), que é reclassificado
+  contra o `facing` do pico.
+- **Correção das horas seguintes** (`quality.apply_live_wind`): até 3 h depois da
+  observação, o vento continua do modelo, mas leva o erro que o modelo tinha na hora do
+  METAR (como vetor), reduzido a 70% por hora de distância. Contra o SBST, o erro do
+  vetor caiu de 4,1 kt para 3,2 kt 1 h depois e 3,8 kt 3 h depois. A 4 h já não há ganho.
+- **Tempo presente:** chuva, garoa, pancada ou trovoada no boletim (`wxString`) ou, sem
+  isso, as camadas de nuvens viram um código WMO (`metar.wmo_code`). Ele decide o céu do
+  `weather_now`: o medido vale mais que o modelo. "VC" (nas vizinhanças) e "RE"
+  (recente) não contam.
+- O SBST só publica das 08h às 18h. Fora disso a API responde 204, e o pipeline segue
+  só com os modelos.
+- `VRB` e calmaria viram direção `null`; nesse caso só o bloco atual muda.
 
 ### Maré harmônica de Santos (`surf/tides.py`, `"tide_model": "santos_harmonic"`)
 Síntese harmônica completa: argumentos astronômicos, correções nodais f/u e convenção
@@ -698,9 +723,9 @@ PR. `tests/test_github_files.py` recusa um `uses:` sem hash de 40 caracteres.
   motor + 90 telas ~22 s. O repositório é público, então os minutos do Actions são
   gratuitos.
 - **Cota do Open-Meteo:** ela conta por local, não por requisição, então o lote economiza
-  tempo e não cota. Uma execução pesa cerca de 30 × (1,1 + 1,1 + 3,4) ≈ 170 chamadas
-  (o clima tem ~34 variáveis), ou ~3 000 por dia, abaixo do limite de 10 000/dia do
-  plano gratuito.
+  tempo e não cota. Uma execução pesa cerca de 30 × (1,1 + 1,1 + 6,6) ≈ 265 chamadas
+  (o clima tem 22 variáveis × 3 modelos = 66), ou ~4 800 por dia, abaixo do limite de
+  10 000/dia do plano gratuito.
 
 ### O que o job faz
 1. Instala as dependências fixadas, o **Chromium headless** do Playwright e roda os
@@ -722,7 +747,18 @@ PR. `tests/test_github_files.py` recusa um `uses:` sem hash de 40 caracteres.
 3. `python surf_fetch.py --all --provider openmeteo --render -v`. Com `--all`, o
    Open-Meteo é baixado **em lotes** de até 15 picos por requisição (`fetch_many` em
    `surf/openmeteo.py`): marinho EU, marinho US e clima, com fallback por lote. Um lote
-   que falha só afeta os próprios picos, e cada um deles ainda tenta sozinho. O METAR
+   que falha só afeta os próprios picos, e cada um deles ainda tenta sozinho.
+   - **Limite de requisições (HTTP 429):** falha na hora, sem esperar o `Retry-After`,
+     e a execução para de chamar o Open-Meteo: sem outros modelos, sem outros lotes e
+     sem tentativa pico a pico. Os picos ficam com o último dado publicado e a próxima
+     execução do watchdog tenta de novo. Antes, o urllib3 dormia o `Retry-After`
+     inteiro, sem teto e sem log, e o job travava até o limite de 15 min, sem publicar
+     nada (3 vezes em 17/12/2026; os IPs dos runners do GitHub são compartilhados).
+   - O passo tem limite próprio de **5 min** (normal: ~30 s). Se ele travar por outro
+     motivo, para, e o `finalize` publica o que já foi coletado, os arquivos restaurados
+     e o `status.json`. Sem nenhum pico novo, a execução falha e o watchdog repete.
+
+   O METAR
    SBST é pedido uma vez por execução. O Surfline saiu do
    agendamento porque devolve 403 do Cloudflare em toda execução; continua disponível
    na CLI para uso manual. Se algum pico falhar, o job segue, e o passo seguinte
@@ -923,7 +959,7 @@ surf_fetch.py        CLI / orquestração / fallback / escrita atômica
 spots.json           picos configurados
 surf/http.py         sessão HTTP, retries, detecção de bloqueio
 surf/surfline.py     provider Surfline (busca + wave/wind/tides/conditions)
-surf/openmeteo.py    provider Open-Meteo, 14 dias: ensemble MFWAM + WW3, ECMWF + GFS, clima diário
+surf/openmeteo.py    provider Open-Meteo, 14 dias: ondas MFWAM + WW3, vento ECMWF + ICON, tempo ECMWF + GFS
 surf/model.py        cardinais, offshore/onshore, extremos de maré, JSON final
 surf/quality.py      motor de qualidade: altura efetiva, energia, limpeza, nota, melhores horários,
                      clima atual, panorama de 14 dias e alerta de swell

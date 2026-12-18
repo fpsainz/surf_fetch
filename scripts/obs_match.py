@@ -59,7 +59,6 @@ NEW_COLS = ["pred_run", "wind_obs_dir", "wind_obs_kt", "wind_obs_gust", "wind_ob
             "wind_src", "size_src", "obs_conf"]
 COLS = BASE_COLS + NEW_COLS
 PRED_COLS = ["pred_surf_min_m", "pred_surf_max_m", "pred_score", "pred_wind"]
-WIND_COLS = ["wind_obs_dir", "wind_obs_kt", "wind_obs_gust", "wind_obs_type", "wind_src"]
 TYPE_PT = {**WIND_PT, None: ""}
 
 

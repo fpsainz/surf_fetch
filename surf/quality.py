@@ -268,7 +268,8 @@ def _member_state(mem: dict, prof: Profile) -> tuple[float, float | None]:
 
 
 def confidence(hour: dict, prof: Profile) -> str | None:
-    """ALTA/MEDIA/BAIXA from EU vs US divergence; None with fewer than 2 members.
+    """ALTA/MEDIA/BAIXA from the divergence of the wave models (EU vs US) and of the
+    two wind models; None with fewer than 2 members on both.
 
     Flags: height diff > 0.35 m, dominant period diff > 3 s, wind diff > 6 kt
     (1 each); the models disagreeing Offshore <-> Onshore counts 2 when both
@@ -283,9 +284,9 @@ def confidence(hour: dict, prof: Profile) -> str | None:
         (h1, t1), (h2, t2) = _member_state(mem["eu"], prof), _member_state(mem["us"], prof)
         flags += abs(h1 - h2) > CONF_DH_M
         flags += t1 is not None and t2 is not None and abs(t1 - t2) > CONF_DT_S
-    if "eu" in wm and "us" in wm:
+    if len(wm) >= 2:
         compared = True
-        a, b = wm["eu"], wm["us"]
+        a, b = list(wm.values())[:2]
         flags += abs((a["kt"] or 0) - (b["kt"] or 0)) > CONF_DW_KT
         types = {model.wind_type(a["dir"], prof.facing), model.wind_type(b["dir"], prof.facing)}
         strong = min(a["kt"] or 0, b["kt"] or 0) >= CONF_FLIP_MIN_KT
@@ -296,17 +297,48 @@ def confidence(hour: dict, prof: Profile) -> str | None:
     return CONF_LABELS[max(0, 2 - flags)]
 
 
+LIVE_NUDGE_MAX_LEAD_H = 3   # hours after the observation still corrected by it (at 4 h: no gain)
+LIVE_NUDGE_DECAY = 0.7      # share of the observed-minus-model wind kept per hour of lead
+
+
 def apply_live_wind(hours: list[dict], live: dict, tz: str, now: datetime) -> int:
-    """Overwrite wind of the current 3 h block with the observation. Returns hours changed."""
-    zone = ZoneInfo(tz)
-    start = model.block_start(now.astimezone(zone)).timestamp()
+    """Fresh METAR -> wind. The current 3 h block takes the observed wind (live=True).
+    Later hours up to LIVE_NUDGE_MAX_LEAD_H after the observation keep the model but
+    carry its error at the observation hour, as a vector fading by LIVE_NUDGE_DECAY per
+    hour of lead (nudged=True). Against SBST (11-12/2026) this cut the vector error from
+    4.1 kt to 3.2 kt 1 h ahead and 3.9 kt 3 h ahead (scripts/wind_skill.py). A calm or
+    variable report (no direction) sets the current block only. Returns hours changed."""
+    start = _block_t0(now, tz)
+    end = start + 3 * 3600
+    obs_ts = live.get("obs_ts")
+    ref = None  # the model's wind at the observation hour, before any replacement
+    if obs_ts and live.get("dir") is not None:
+        ref = next((h for h in hours if abs(h["ts"] - obs_ts) <= 1800
+                    and h.get("wind_kt") is not None and h.get("wind_dir") is not None), None)
+        ref = ref and model.wind_uv(ref["wind_kt"], ref["wind_dir"])
     n = 0
     for h in hours:
-        if start <= h["ts"] < start + 3 * 3600:
+        if start <= h["ts"] < end:
             h.update(wind_kt=live["kt"], wind_dir=live["dir"], live=True,
                      gust_kt=live["gust"] if live.get("gust") is not None else live["kt"])
             h.pop("wind_type", None)  # reclassify against the spot
             n += 1
+    if ref is None:
+        return n
+    ou, ov = model.wind_uv(live["kt"], live["dir"])
+    du, dv = ou - ref[0], ov - ref[1]
+    for h in hours:
+        lead = (h["ts"] - obs_ts) / 3600
+        if h["ts"] < end or lead > LIVE_NUDGE_MAX_LEAD_H or h.get("wind_kt") is None or h.get("wind_dir") is None:
+            continue
+        k = LIVE_NUDGE_DECAY ** lead
+        u, v = model.wind_uv(h["wind_kt"], h["wind_dir"])
+        kt, d = model.wind_from_uv(u + du * k, v + dv * k)
+        h.update(wind_kt=kt, wind_dir=d, nudged=True)
+        if h.get("gust_kt") is not None:
+            h["gust_kt"] = max(h["gust_kt"], kt)
+        h.pop("wind_type", None)
+        n += 1
     return n
 
 
@@ -508,6 +540,16 @@ def _int(x):
     return None if x is None else int(round(x))
 
 
+def _block_t0(now: datetime, tz: str) -> int:
+    """Start of the current 3 h block (local time), the origin of every chart series."""
+    return int(model.block_start(now.astimezone(ZoneInfo(tz))).timestamp())
+
+
+def _tide_cm(ts: float, series: list) -> int | None:
+    h = tide_at(ts, series)
+    return None if h is None else _int(h * 100)
+
+
 P_STEADY_HPA = 1.0   # 3 h barometric tendency within +-1 hPa reads as steady
 
 
@@ -540,9 +582,12 @@ def uv_peak(weather: dict | None, now: datetime, tz: str) -> dict:
 
 
 def weather_now(weather: dict | None, now: datetime, lat: float | None, lon: float | None,
-                tz: str | None = None, hours: list[dict] | None = None) -> dict | None:
+                tz: str | None = None, hours: list[dict] | None = None,
+                live: dict | None = None) -> dict | None:
     """Current hour: temperature (+ feels-like), today's min/max, humidity, UV (now and
-    today's peak), sky label, sunrise/sunset and the sea-level pressure with its tendency."""
+    today's peak), sky label, sunrise/sunset and the sea-level pressure with its tendency.
+    A fresh METAR (live, with a present-weather code) decides the sky: what is measured
+    raining or not beats the model's hour."""
     hourly = (weather or {}).get("hourly") or {}
     if not hourly:
         return None
@@ -550,6 +595,8 @@ def weather_now(weather: dict | None, now: datetime, lat: float | None, lon: flo
     w = hourly[t]
     if all(w.get(k) is None for k in ("temp", "code", "rh", "uv")):
         return None
+    if live and live.get("code") is not None:
+        w = {**w, "code": live["code"]}
     st = sun.sun_times(now.astimezone(timezone.utc).date(), lat, lon) if lat is not None and lon is not None else None
     day = st is None or st[0] <= now.astimezone(timezone.utc) <= st[1]
     today = now.astimezone(ZoneInfo(tz)).date().isoformat() if tz else None
@@ -566,7 +613,7 @@ def weather_now(weather: dict | None, now: datetime, lat: float | None, lon: flo
         zone = ZoneInfo(tz)
         st = sun.sun_times(now.astimezone(zone).date(), lat, lon)
         if st:
-            out["sunrise"], out["sunset"] = (f"{t.astimezone(zone):%H:%M}" for t in st)
+            out["sunrise"], out["sunset"] = (f"{x.astimezone(zone):%H:%M}" for x in st)
     return out
 
 
@@ -658,19 +705,19 @@ def swell_alerts(hours: list[dict], tz: str, now: datetime,
         days_away = (lt.date() - today).days
         if not ALERT_MIN_DAYS <= days_away < DAILY_DAYS:
             continue
-        label = f"{DOW_PT[lt.weekday()]} {lt:%d/%m}"
+        day_label = f"{DOW_PT[lt.weekday()]} {lt:%d/%m}"
         lo, hi = _round(peak["surf_min"]), _round(peak["surf_max"])
         per = None if peak["period"] is None else int(round(peak["period"]))
         card = model.cardinal(peak["swell_dir"])
         size = f"{lo:.1f}-{hi:.1f}m" if lo is not None and hi is not None and hi - lo >= 0.05 else f"{hi:.1f}m"
         parts = [size] + ([f"{per}s"] if per else []) + ([card] if card else [])
         out.append({
-            "date_label": label, "days_away": days_away, "ts": int(peak["ts"]),
+            "date_label": day_label, "days_away": days_away, "ts": int(peak["ts"]),
             "active": False,  # kept for older readers: an alerted swell is always days ahead
             "h_min": lo, "h_max": hi, "period": per, "direction_cardinal": card,
             "score": peak["score"], "rating": peak["rating"],
             "confidence": _lead_cap(peak.get("confidence"), days_away),
-            "summary": f"{label} • {' '.join(parts)} ({peak['rating']})",
+            "summary": f"{day_label} • {' '.join(parts)} ({peak['rating']})",
         })
     return out
 
@@ -687,9 +734,10 @@ def next_24h(blocks: list[dict], weather: dict | None, tz: str, now: datetime,
     """Compact series for the 24 h charts: 8 blocks of 3 h from the current block
     (max break height, score, max rain chance, wind direction) + hourly temperature and
     wind speed (kt) from the same start. The window moves with every hourly run."""
-    t0 = int(model.block_start(now.astimezone(ZoneInfo(tz))).timestamp())
+    t0 = _block_t0(now, tz)
     bs = [b for b in sorted(blocks, key=lambda b: b["ts"]) if b["ts"] >= t0][:8]
     hourly = (weather or {}).get("hourly") or {}
+
     def rain(i):
         v = [(hourly.get(t0 + (3 * i + k) * 3600) or {}).get("pp") for k in range(3)]
         v = [x for x in v if x is not None]
@@ -710,7 +758,7 @@ def next_48h(blocks: list[dict], tz: str, now: datetime) -> dict:
     Shares t0 and the first 8 wave heights with next24 to stay under the 5.5 KB JSON budget:
     h2 holds hours 24..48 (blocks 8..15), and w holds wind speed (kt) for all 16 blocks.
     """
-    t0 = int(model.block_start(now.astimezone(ZoneInfo(tz))).timestamp())
+    t0 = _block_t0(now, tz)
     bs = [b for b in sorted(blocks, key=lambda b: b["ts"]) if b["ts"] >= t0][:16]
     return {"h2": [_round(b["h_max"]) for b in bs[8:]], "w": [_int(b.get("wind_kt")) for b in bs]}
 
@@ -718,12 +766,8 @@ def next_48h(blocks: list[dict], tz: str, now: datetime) -> dict:
 def tide_24h(series: list, now: datetime, tz: str | None = None) -> dict:
     """Hourly tide heights over the 24 h chart window, in cm: 25 points from the start
     of the current 3 h block (same origin as next24, so waves and tide share one axis)."""
-    if tz:
-        t0 = int(model.block_start(now.astimezone(ZoneInfo(tz))).timestamp())
-    else:
-        t0 = int(now.timestamp()) // 3600 * 3600
-    return {"t0": t0, "h_cm": [_int(None if (h := tide_at(t0 + k * 3600, series)) is None else h * 100)
-                               for k in range(25)]}
+    t0 = _block_t0(now, tz) if tz else int(now.timestamp()) // 3600 * 3600
+    return {"t0": t0, "h_cm": [_tide_cm(t0 + k * 3600, series) for k in range(25)]}
 
 
 VIEW_HOURS = (6, 21)            # screen 1 chart: 16 hours (06h-21h in the morning; moves with the clock)
@@ -751,8 +795,7 @@ def day_view(hours: list[dict], series: list, tz: str, now: datetime,
     d, label = focus_day(now, tz, lat, lon)
     at = lambda hr: int(datetime(d.year, d.month, d.day, hr, tzinfo=zone).timestamp())  # noqa: E731
     by_ts = {h["ts"]: h for h in hours}
-    local = now.astimezone(zone)
-    t0 = int(local.replace(hour=local.hour // 3 * 3, minute=0, second=0, microsecond=0).timestamp())
+    t0 = _block_t0(now, tz)
     view = [t0 + i * 3600 for i in range(VIEW_HOURS[1] - VIEW_HOURS[0] + 1)]  # 16 hours
     hs = [by_ts.get(t) for t in view]
     periods = []
@@ -776,7 +819,7 @@ def day_view(hours: list[dict], series: list, tz: str, now: datetime,
             "w": [_int(h["wind_kt"]) if h else None for h in hs],
             "wd": [_int(h["wind_dir"]) if h else None for h in hs],
             "wt": [WIND_PT.get(h["wind_type"], "?")[0] if h and h["wind_type"] else None for h in hs],  # T/L/M
-            "tide": [_int(None if (v := tide_at(t, series)) is None else v * 100) for t in view],
+            "tide": [_tide_cm(t, series) for t in view],
             "periods": periods}
 
 
@@ -791,7 +834,8 @@ def water_now(hours: list[dict], now: datetime, max_gap_s: int = 3 * 3600) -> in
 def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | None = None) -> dict:
     """Full pipeline over a provider result -> blocks, best windows, current tide trend.
 
-    live_wind (fresh METAR) replaces the wind of the current block only."""
+    live_wind (fresh METAR) sets the wind of the current block, corrects the next hours
+    (apply_live_wind) and decides the sky of weather_now."""
     series = sorted(res.get("tide_series") or [])
     raw = [dict(h) for h in sorted(res["hours"], key=lambda h: h["ts"])]
     live_used = bool(live_wind) and apply_live_wind(raw, live_wind, tz, now) > 0
@@ -806,7 +850,7 @@ def analyze(res: dict, prof: Profile, tz: str, now: datetime, live_wind: dict | 
         "best_window_tomorrow": best_window(hours, today + timedelta(days=1), tz, None, prof.lat, prof.lon),
         "tide_trend": TREND_PT.get(trend_now) if trend_now else None,
         "live_wind_used": live_used,
-        "weather_now": weather_now(res.get("weather"), now, prof.lat, prof.lon, tz, hours),
+        "weather_now": weather_now(res.get("weather"), now, prof.lat, prof.lon, tz, hours, live_wind),
         "water_c": water_now(hours, now),
         "next24": next_24h(blocks, res.get("weather"), tz, now, hours),
         "next48": next_48h(blocks, tz, now),

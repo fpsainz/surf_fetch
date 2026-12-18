@@ -85,13 +85,16 @@ def test_is_best_slot_at_most_one_and_is_top_daylight_block(spot):
 
 
 def test_best_slot_skips_night_blocks(monkeypatch):
-    # Maluf fixture: 00h scores 4.5 (night), 18h scores 4.3 (sun sets ~19h + twilight).
+    # Maluf fixture: the night blocks score highest (21h 4.4, 00h 4.5) but only a
+    # daylight one (15h or 18h, 4.3; sun sets ~19h + twilight) can be the best slot.
     # Scenario built on the pre-calibration sizes: day/night logic, not the period loss.
     from surf import quality
     monkeypatch.setattr(quality, "PERIOD_LOSS_MIN", 1.0)
     fc = forecast("morro-do-maluf")
-    best = {b["time"]: b.get("is_best_slot", False) for b in fc["blocks"]}
-    assert best == {"15:00": False, "18:00": True, "21:00": False, "00:00": False}
+    scores = {b["time"]: b["score"] for b in fc["blocks"]}
+    assert max(scores, key=scores.get) == "00:00"
+    best = [b["time"] for b in fc["blocks"] if b.get("is_best_slot")]
+    assert len(best) == 1 and best[0] in ("15:00", "18:00")
 
 
 def test_night_run_never_highlights_03h():
@@ -193,7 +196,7 @@ def test_cli_falls_back_to_openmeteo(tmp_path, monkeypatch):
 def test_cli_ensemble_fields_without_metar(tmp_path, monkeypatch):
     fc = run_cli(tmp_path, monkeypatch, live=None)  # METAR stale / failed
     assert fc["wind_source"] == "ENSEMBLE"
-    assert fc["models_used"] == ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"]
+    assert fc["models_used"] == ["best_match", "ncep_gfswave025", "ecmwf_ifs", "icon_global", "gfs_seamless"]
     assert fc["confidence"] in ("ALTA", "MEDIA", "BAIXA")
     assert fc["tide_source"] == "HARM_SANTOS"
     assert not any(b.get("live") for b in fc["blocks"]) and "metar_age_min" not in fc

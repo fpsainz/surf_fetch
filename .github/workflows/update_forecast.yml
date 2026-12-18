@@ -118,6 +118,11 @@ jobs:
       - name: Fetch forecasts (Open-Meteo, 14 days; 792x272 frames for the CrowPanel 5.79", HTML engine)
         id: fetch
         continue-on-error: true   # a failed spot keeps its restored files; see status.json
+        # Normally ~30 s. A hung request must not eat the job's 15 min: past this limit the
+        # step stops (continue-on-error), finalize still publishes status.json, the spots
+        # already fetched and the restored files; with none fetched the run fails and the
+        # watchdog retries. Hung 3x on 2026-12-17 (urllib3 sleeping a 429 Retry-After).
+        timeout-minutes: 5
         run: python surf_fetch.py --all --provider openmeteo --render --size 792x272 -v
 
       - name: History, status.json and index.html

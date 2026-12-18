@@ -1,0 +1,38 @@
+name: Wind skill
+
+# Weekly check of the forecast wind against the measured one (METAR SBST, last 30 days):
+# the engine's mix (ICON + ECMWF 9 km) next to other Open-Meteo models, and the gain of
+# the METAR correction 1-3 h ahead (scripts/wind_skill.py). The table goes to the run's
+# summary. Read-only: no commit, no deploy, no secrets. Changing models stays a decision
+# of the user (docs/decisoes.md). Monday 20:50 BRT, away from the hourly runs (:15) and
+# from the calibration (:40, Wed-Fri).
+
+on:
+  schedule:
+    - cron: "50 23 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  skill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # >= v6.0.3 is required: this repository uses SHA-256 object format.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install requests (pinned in requirements.txt)
+        run: pip install "$(grep -E '^requests==' requirements.txt | cut -d' ' -f1)"
+
+      - name: Forecast wind vs METAR SBST (Maluf and Quebra-Mar facings)
+        run: |
+          python -m scripts.wind_skill --markdown --facing 145 >> "$GITHUB_STEP_SUMMARY"
+          python -m scripts.wind_skill --markdown --facing 190 >> "$GITHUB_STEP_SUMMARY"

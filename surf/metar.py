@@ -26,7 +26,8 @@ def _num(v):
 
 
 def parse(payload, icao: str) -> dict | None:
-    """Newest report for icao -> {icao, obs_ts, kt, dir, gust, raw}."""
+    """Newest report for icao -> {icao, obs_ts, kt, dir, gust, raw, code} (code: WMO
+    weather code of the present weather, see wmo_code)."""
     rows = [r for r in payload or [] if isinstance(r, dict)
             and str(r.get("icaoId", "")).upper() == icao.upper() and _num(r.get("obsTime"))]
     if not rows:
@@ -39,7 +40,35 @@ def parse(payload, icao: str) -> dict | None:
     if kt == 0:
         d = None  # calm
     return {"icao": icao.upper(), "obs_ts": int(_num(r["obsTime"])), "kt": kt, "dir": d,
-            "gust": _num(r.get("wgst")), "raw": r.get("rawOb")}
+            "gust": _num(r.get("wgst")), "raw": r.get("rawOb"),
+            "code": wmo_code(r.get("wxString"), r.get("cover"), r.get("clouds"))}
+
+
+# Present weather (METAR groups) -> WMO code, most severe first. Intensity: "-" light,
+# none moderate, "+" heavy. Without precipitation the sky comes from the cloud layers.
+_PRECIP = (("TS", (95, 95, 95)), ("SHRA", (80, 81, 82)), ("RA", (61, 63, 65)), ("DZ", (51, 53, 55)))
+_COVER = {"FEW": 1, "SCT": 2, "BKN": 2, "OVC": 3, "OVX": 3, "VV": 3}
+
+
+def wmo_code(wx: str | None, cover: str | None = None, clouds: list | None = None) -> int | None:
+    """WMO weather code of what the METAR reports now: thunder, showers, rain or drizzle
+    by intensity; else fog (FG); else the sky from the most covered layer (FEW 1,
+    SCT/BKN 2, OVC 3; CAVOK/SKC/NSC/CLR 0). None when the report says nothing."""
+    for group in (wx or "").split():
+        if group.lstrip("+-").startswith(("VC", "RE")):  # in the vicinity / recent: not here, not now
+            continue
+        level = 0 if group.startswith("-") else 2 if group.startswith("+") else 1
+        for key, codes in _PRECIP:
+            if key in group:
+                return codes[level]
+    if any(g.endswith("FG") for g in (wx or "").split()):
+        return 45
+    layers = [_COVER[c["cover"]] for c in clouds or [] if isinstance(c, dict) and c.get("cover") in _COVER]
+    if layers:
+        return max(layers)
+    if str(cover or "").upper() in ("CAVOK", "SKC", "NSC", "CLR", "NCD"):
+        return 0
+    return None
 
 
 def fresh(obs: dict | None, now: datetime, max_age_min: float = MAX_AGE_MIN) -> dict | None:
@@ -57,7 +86,10 @@ def live_wind(icao: str, now: datetime | None = None, max_age_min: float = MAX_A
     now = now or datetime.now(timezone.utc)
     try:
         sess = sess or make_session(API_HEADERS)
-        payload = get_json(sess, URL, {"ids": icao, "format": "json", "hours": 3})
+        payload = get_json(sess, URL, {"ids": icao, "format": "json", "hours": 3}, empty_ok=True)
+        if payload is None:
+            log.info("metar %s: no report in the last 3 h (station closed at night)", icao)
+            return None
         obs = parse(payload, icao)
     except (ProviderError, ValueError, TypeError, KeyError) as e:
         log.info("metar %s unavailable: %s", icao, e)

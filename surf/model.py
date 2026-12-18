@@ -42,6 +42,17 @@ def angle_diff(a: float, b: float) -> float:
     return 360 - d if d > 180 else d
 
 
+def wind_uv(kt: float, d: float) -> tuple[float, float]:
+    """Wind vector (where it blows to) from the speed and the bearing it comes from."""
+    r = math.radians(d)
+    return -kt * math.sin(r), -kt * math.cos(r)
+
+
+def wind_from_uv(u: float, v: float) -> tuple[float, float]:
+    """(speed, bearing it comes from) of a wind vector."""
+    return math.hypot(u, v), math.degrees(math.atan2(-u, -v)) % 360
+
+
 def wind_type(wind_from_deg: float | None, beach_facing_deg: float | None) -> str | None:
     """Classify wind relative to the beach.
 

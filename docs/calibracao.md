@@ -62,3 +62,16 @@ otimistas. Candidatos: período mínimo de ~10 s para CLÁSSICO e penalidade mai
 - Vídeo de análise de gráficos de outro site (Windguru filmado da tela) **não entra na
   calibração**: é previsão, não observação. Serve só para comparar com o mar dos dias
   seguintes. Nas notas do `log.csv`, texto neutro, sem as frases do surfista.
+
+## Lote de 17/12/2026 (11 observações)
+
+- Altura: o motor previu 0,2–0,3 m nas três observações; o vídeo mostrou 0,2–0,4 m de
+  madrugada e 0,3–0,5 m de manhã e no almoço. O topo da faixa ficou 0,1–0,2 m abaixo, de
+  novo na direção da hipótese sobre o commit `61ddd12`.
+- Nota: o motor deu 2,1 e 2,5; o vídeo indicou 1, 2 e 2. Mar pequeno mas surfável segue
+  perto do limite de 2,5.
+- 09h07: o METAR mediu terral (320°, 2 kt) e o modelo previu lateral 4 kt. É o segundo
+  dia seguido com terral de manhã que o modelo não vê.
+- 12h51: METAR lateral (200°, 5 kt), igual ao previsto (lateral 2 kt).
+- As 11 observações são de dias parecidos (mar pequeno, sem swell novo). Para ajustar
+  parâmetros ainda faltam marés e swells variados.

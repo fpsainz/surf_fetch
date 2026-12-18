@@ -13,7 +13,8 @@ def load(rel):
     return yaml.safe_load((ROOT / rel).read_text())
 
 
-WORKFLOWS = (".github/workflows/update_forecast.yml", ".github/workflows/weekly_calibration.yml")
+WORKFLOWS = (".github/workflows/update_forecast.yml", ".github/workflows/weekly_calibration.yml",
+             ".github/workflows/wind_skill.yml")
 
 
 @pytest.mark.parametrize("rel", WORKFLOWS)
@@ -129,3 +130,20 @@ def test_weekly_calibration_persist_job():
     assert "pip" not in runs and "scrapy" not in runs and "spots.json" not in runs
     assert 'git add -- "$f"' in runs and "f=observations/referencias/pairs.csv" in runs
     assert "git push origin HEAD:main" in runs and "pull --rebase" in runs
+
+
+def test_fetch_step_has_its_own_timeout():
+    """A hung fetch stops early and finalize still publishes (hung 3x on 2026-12-17)."""
+    w = load(".github/workflows/update_forecast.yml")
+    fetch = next(s for s in w["jobs"]["build"]["steps"] if s.get("id") == "fetch")
+    assert fetch["continue-on-error"] is True
+    assert fetch["timeout-minutes"] < w["jobs"]["build"]["timeout-minutes"] - 5
+
+
+def test_wind_skill_workflow_is_read_only():
+    w = load(".github/workflows/wind_skill.yml")
+    assert w["permissions"] == {"contents": "read"}
+    assert "permissions" not in w["jobs"]["skill"]
+    runs = " ".join(s.get("run", "") for s in w["jobs"]["skill"]["steps"])
+    assert "scripts.wind_skill" in runs and "GITHUB_STEP_SUMMARY" in runs
+    assert "git push" not in runs and "deploy" not in runs

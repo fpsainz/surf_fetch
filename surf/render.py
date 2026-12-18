@@ -15,10 +15,14 @@ layout with the swell-alert band and the 14-day strip; anything squarer
 from __future__ import annotations
 
 import math
+from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
+
+from . import model
 
 BLACK, WHITE = 0, 255
 # Bundled DejaVu 2.37 first: identical frames on every machine (the render
@@ -289,7 +293,6 @@ def _warn_icon(d, cx: float, cy: float, r: float, fg=BLACK, bg=WHITE):
 def _updated_label(fc: dict) -> str:
     iso = fc.get("updated") or ""
     try:
-        from datetime import datetime
         t = datetime.fromisoformat(iso)
         return f"{DOW_PT[t.weekday()]} {t:%d/%m %H:%M}"
     except ValueError:
@@ -384,13 +387,10 @@ def _pill(d, box, text: str, f, filled: bool, icon=None):
 
 def _dow(fc: dict, i: int) -> str:
     """Weekday of daily_forecast[i] (entry i = update day + i)."""
-    from datetime import datetime, timedelta
     try:
         return DOW_PT[(datetime.fromisoformat(fc.get("updated") or "") + timedelta(days=i)).weekday()]
     except ValueError:
         return ""
-
-
 
 
 def _scale(*fs):
@@ -410,7 +410,6 @@ def _halo(d, xy, text, f, anchor="la", fg=BLACK, halo=WHITE):
 
 def _dither25(img: Image.Image, polygon: list[tuple[float, float]]):
     """Fill a polygon with a 25% pattern: one black pixel in every 2x2 cell."""
-    from PIL import ImageChops
     mask = Image.new("L", img.size, 0)
     ImageDraw.Draw(mask).polygon(polygon, fill=255)
     pat = Image.new("L", img.size, 0)
@@ -444,6 +443,14 @@ def _legend(d, x_right: float, y: float, items: list[tuple[str, str]], f, s: flo
         else:
             _dashed(d, seg, width=1, dash=3 * s, gap=2 * s)
         x -= 18 * s + 12 * s
+
+
+def _axis_label(d, x, y, lab, F, X, Y, s, highlight: bool, bold: bool = True):
+    """Time-axis label; highlighted = white text on a black pill (best window, alert day)."""
+    if highlight:
+        w = d.textlength(lab, font=F(10, True)) + X(8)
+        d.rounded_rectangle([x - w / 2, y - Y(6.5), x + w / 2, y + Y(6.5)], radius=6 * s, fill=BLACK)
+    d.text((x, y), lab, font=F(10, highlight or bold), fill=WHITE if highlight else BLACK, anchor="mm")
 
 
 CARD_DEG = {c: i * 22.5 for i, c in enumerate(("N", "NNE", "NE", "ENE", "L", "ESE", "SE", "SSE",
@@ -535,10 +542,8 @@ def render_today(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
     hs = n24.get("h") or []
     tide = [None if v is None else v / 100 for v in td.get("h_cm") or []]
     tt0 = td.get("t0") or t0
-    vals = [v for v in hs + tide if v is not None]
-    for t in fc.get("tides") or []:
-        if t0 <= t["ts"] <= t0 + 86400 and t.get("h") is not None:
-            vals.append(t["h"])
+    extremes = [t for t in fc.get("tides") or [] if t0 <= t["ts"] <= t0 + 86400 and t.get("h") is not None]
+    vals = [v for v in hs + tide if v is not None] + [t["h"] for t in extremes]
     vmax = max(vals + [1.0]) * 1.12
     inset = X(14)  # keeps the first point and its label clear of the y-axis labels
     tx = lambda ts: px0 + inset + (ts - t0) / 86400 * (pw - inset)  # noqa: E731
@@ -560,11 +565,10 @@ def render_today(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
         _dashed(d, seg, width=max(1, int(1.5 * s)), dash=4 * s, gap=3 * s)
         curve += seg
     tlabels = []
-    for t in fc.get("tides") or []:
-        if t0 <= t["ts"] <= t0 + 86400 and t.get("h") is not None:
-            x, y = tx(t["ts"]), vy(t["h"])
-            d.ellipse([x - 2.5 * s, y - 2.5 * s, x + 2.5 * s, y + 2.5 * s], fill=BLACK)
-            tlabels.append((x, y, f"{t['time']} {t['h']:.1f}m", t["type"] == "CHEIA"))
+    for t in extremes:
+        x, y = tx(t["ts"]), vy(t["h"])
+        d.ellipse([x - 2.5 * s, y - 2.5 * s, x + 2.5 * s, y + 2.5 * s], fill=BLACK)
+        tlabels.append((x, y, f"{t['time']} {t['h']:.1f}m", t["type"] == "CHEIA"))
 
     # waves: thick line, markers every 3 h (solid if score >= 6), height above each point
     pts = [(tx(t0 + i * 10800), v) for i, v in enumerate(hs[:8])]
@@ -629,21 +633,17 @@ def render_today(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
         x = tx(ts)
         d.line([(x, axis), (x, axis + Y(3))], fill=BLACK, width=1)
         best = any(min(w["end"], ts + 10800) - max(w["start"], ts) >= min(7200, w["end"] - w["start"]) for w in wins)
-        lab = f"{(h_first + 3 * i) % 24:02d}h"
-        ly = Y(246)
-        if best:
-            lw_ = d.textlength(lab, font=F(10, True)) + X(8)
-            d.rounded_rectangle([x - lw_ / 2, ly - Y(6.5), x + lw_ / 2, ly + Y(6.5)], radius=6 * s, fill=BLACK)
-            d.text((x, ly), lab, font=F(10, True), fill=WHITE, anchor="mm")
-        else:
-            d.text((x, ly), lab, font=F(10), fill=BLACK, anchor="mm")
+        _axis_label(d, x, Y(246), f"{(h_first + 3 * i) % 24:02d}h", F, X, Y, s, best, best)
     return img.convert("1", dither=Image.Dither.NONE)
 
 
+def zone(fc: dict):
+    """The spot's time zone (forecast.json "tz"; UTC if missing)."""
+    return ZoneInfo(fc.get("tz") or "UTC")
+
+
 def _local_hour(fc: dict, ts: int) -> int:
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    return datetime.fromtimestamp(ts, ZoneInfo(fc.get("tz") or "UTC")).hour
+    return datetime.fromtimestamp(ts, zone(fc)).hour
 
 
 def render_14d(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
@@ -718,14 +718,7 @@ def render_14d(fc: dict, width: int = 792, height: int = 272) -> Image.Image:
         dp = " ".join(t for t in (card or "", f"{e['period']}s" if e.get("period") else "") if t)
         if dp:
             d.text((x, Y(229)), dp, font=_fit(d, dp, int(10 * s), True, cw - X(2)), fill=BLACK, anchor="mm")
-        lab = f"{_dow(fc, i)} {(e.get('date') or '')[:2]}"
-        ly = Y(247)
-        if is_alert:
-            w = d.textlength(lab, font=F(10, True)) + X(8)
-            d.rounded_rectangle([x - w / 2, ly - Y(6.5), x + w / 2, ly + Y(6.5)], radius=6 * s, fill=BLACK)
-            d.text((x, ly), lab, font=F(10, True), fill=WHITE, anchor="mm")
-        else:
-            d.text((x, ly), lab, font=F(10, True), fill=BLACK, anchor="mm")
+        _axis_label(d, x, Y(247), f"{_dow(fc, i)} {(e.get('date') or '')[:2]}", F, X, Y, s, is_alert)
     return img.convert("1", dither=Image.Dither.NONE)
 
 
@@ -733,7 +726,6 @@ def render_weather(fc: dict, width: int = 792, height: int = 272) -> Image.Image
     """Screen 3, weather only, 3 columns split by thin rules:
     now (+ 2x2 metrics) | next 24 h (temperature curve over rain bars) | next 7 days list
     (min, range bar on the week's track, max, rain)."""
-    from . import model
     F, X, Y, s = _scale(width / 792, height / 272)
     img = Image.new("L", (width, height), WHITE)
     d = ImageDraw.Draw(img)
@@ -886,10 +878,10 @@ def to_bin(img: Image.Image) -> bytes:
 
 
 def save_all(img: Image.Image, outdir: Path, stem: str = "forecast") -> list[Path]:
-    outdir.mkdir(parents=True, exist_ok=True)
     """PNG (to look at in a browser) and BIN (what the CrowPanel downloads). The BMP copy
     was dropped on 2026-12-16: nothing used it and it made every run restore and publish
     ~90 extra files."""
+    outdir.mkdir(parents=True, exist_ok=True)
     paths = [outdir / f"{stem}.png", outdir / f"{stem}.bin"]
     img.save(paths[0], optimize=True)
     paths[1].write_bytes(to_bin(img))

@@ -20,6 +20,7 @@ import io
 import logging
 import math
 import os
+from datetime import datetime
 from pathlib import Path
 from string import Template
 
@@ -145,46 +146,6 @@ def conf_svg(level, color="#000") -> str:
     return f'<span>CONF</span><svg width="26" height="9" viewBox="0 0 26 9">{dots}</svg>'
 
 
-def sun_tri_svg(up: bool, size=12) -> str:
-    d = "M5 1.5 L10 9.5 L0 9.5 Z" if up else "M0 0.5 L10 0.5 L5 8.5 Z"
-    return f'<svg width="{size}" height="{size}" viewBox="0 0 10 10"><path d="{d}" fill="#000"/></svg>'
-
-
-def wx_icon(kind, size=24, storm=False) -> str:
-    """Weather glyph (viewBox 24): SOL, LIMPO (moon), NUBL, CHUVA (+ storm bolt)."""
-    c, r = 12.0, 10.0
-    body = []
-    if kind == "SOL":
-        body.append(f'<circle cx="12" cy="12" r="{n(r * 0.45)}" fill="#000"/>')
-        import math
-        for k in range(8):
-            a = math.radians(k * 45)
-            body.append(f'<line x1="{n(c + math.cos(a) * r * 0.68)}" y1="{n(c + math.sin(a) * r * 0.68)}" '
-                        f'x2="{n(c + math.cos(a) * r * 1.05)}" y2="{n(c + math.sin(a) * r * 1.05)}" '
-                        'stroke="#000" stroke-width="2.2" stroke-linecap="round"/>')
-    elif kind == "LIMPO":  # crescent moon: disc minus an offset disc (icons sit on white)
-        body.append('<circle cx="12" cy="12" r="8.5" fill="#000"/><circle cx="16.5" cy="8.5" r="7.5" fill="#fff"/>')
-    elif kind in ("NUBL", "CHUVA"):
-        top = c - (r * 0.38 if kind == "CHUVA" else -r * 0.1)
-        body.append(f'<g fill="#000"><ellipse cx="{n(c - .55 * r)}" cy="{n(top + .175 * r)}" rx="{n(.45 * r)}" ry="{n(.375 * r)}"/>'
-                    f'<ellipse cx="{n(c - .05 * r)}" cy="{n(top - .15 * r)}" rx="{n(.5 * r)}" ry="{n(.55 * r)}"/>'
-                    f'<ellipse cx="{n(c + .475 * r)}" cy="{n(top + .1 * r)}" rx="{n(.525 * r)}" ry="{n(.45 * r)}"/>'
-                    f'<rect x="{n(c - .6 * r)}" y="{n(top + .1 * r)}" width="{n(1.2 * r)}" height="{n(.45 * r)}"/></g>')
-        y0 = top + 0.55 * r
-        if kind == "CHUVA" and storm:
-            pts = [(c + .15 * r, y0), (c - .35 * r, y0 + .55 * r), (c, y0 + .55 * r), (c - .25 * r, y0 + 1.05 * r),
-                   (c + .45 * r, y0 + .35 * r), (c + .1 * r, y0 + .35 * r), (c + .35 * r, y0)]
-            body.append(f'<polygon points="{" ".join(f"{n(x)},{n(y)}" for x, y in pts)}" fill="#000"/>')
-        elif kind == "CHUVA":
-            for k in (-1, 0, 1):
-                x = c + k * r * 0.5
-                body.append(f'<line x1="{n(x)}" y1="{n(y0 + .2 * r)}" x2="{n(x - .22 * r)}" y2="{n(y0 + .8 * r)}" '
-                            'stroke="#000" stroke-width="2" stroke-linecap="round"/>')
-    else:
-        return f'<svg width="{size}" height="{size}"></svg>'
-    return f'<svg width="{size}" height="{size}" viewBox="0 0 24 24">{"".join(body)}</svg>'
-
-
 def _header(fc: dict, sub: str, width: int) -> str:
     """Spot name + subtitle at the same (x, y) on every screen (sub is HTML)."""
     return (f'<div class="hdr" style="width:{width}px"><div class="name fit">{e(fc.get("spot", "?"))}</div>'
@@ -246,19 +207,28 @@ TODAY_X0, TODAY_COL = 256, 32       # focus-day chart: 16 hourly columns of 32 p
 WX_PHOSPHOR = {"SOL": "sun", "LIMPO": "moon", "NUBL": "cloud", "CHUVA": "cloud-rain"}
 
 
+def _arrow_d(s: float) -> str:
+    """The wind arrow (pointing up, size s) and its right half, as SVG paths."""
+    return f"M0 {-s} L{n(s * .78)} {s} L0 {n(s * .45)} L{n(-s * .78)} {s} Z"
+
+
+def _arrow_right_half(s: float) -> str:
+    return f"M0 {-s} L{n(s * .78)} {s} L0 {n(s * .45)} Z"
+
+
 def wind_arrow(x, y, from_deg, kt, kind) -> str:
     """Pointer arrow towards where the wind blows; 3 sizes by strength (<8, 8-15, >15 kt:
     12/14/18) and the 2 px stroke of the wave bars. kind T/L/M as on the Tempo screen:
     terral solid, maral white, lateral with its right half black."""
     s = 12 if kt < 8 else (14 if kt <= 15 else 18)
-    d = f"M0 {-s} L{n(s * .78)} {s} L0 {n(s * .45)} L{n(-s * .78)} {s} Z"
+    d = _arrow_d(s)
     out = f'<g transform="translate({round(x)} {y}) rotate({(from_deg + 180) % 360:.0f})">'
     if kind == "T":
         out += f'<path d="{d}" fill="#000"/>'
     else:
         out += f'<path d="{d}" fill="#fff" stroke="#000" stroke-width="2" stroke-linejoin="round"/>'
         if kind == "L":
-            out += f'<path d="M0 {-s} L{n(s * .78)} {s} L0 {n(s * .45)} Z" fill="#000"/>'
+            out += f'<path d="{_arrow_right_half(s)}" fill="#000"/>'
     return out + "</g>"
 
 
@@ -352,8 +322,6 @@ def _chart_hoje(fc: dict, wins: list[dict]) -> str:
     as a 25% area behind the wave bars, one bar per hour (solid inside a best window that
     is worth it, today's or tomorrow's) with its height every 3 h, 'agora' line. The new
     day's name replaces 00h on the axis."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
     day = fc.get("day") or {}
     t0, hs = day.get("t0"), day.get("h") or []
     x0, cw = TODAY_X0, TODAY_COL
@@ -374,7 +342,7 @@ def _chart_hoje(fc: dict, wins: list[dict]) -> str:
     vals = [v for v in hs if v is not None]
     vmax = max(1.0, max(vals, default=0) * 1.1)
     yv = lambda v: round(base - v / vmax * (base - top))  # noqa: E731
-    tide = [v for v in (day.get("tide") or [])[:16]]
+    tide = list((day.get("tide") or [])[:16])
     if len(tide) >= 2 and None not in tide:
         tlo, thi = min(tide), max(tide)
         ty = lambda v: (base - 26) - (v - tlo) / max(10, thi - tlo) * 50  # noqa: E731 (cm)
@@ -401,11 +369,12 @@ def _chart_hoje(fc: dict, wins: list[dict]) -> str:
                (xc(k) - 15, yt - 18, xc(k) + 15, yt - 1)
     vboxes = [value_box(k) for k in range(0, 16, 3) if k < len(hs) and hs[k] is not None]
     hit = lambda b: any(b[0] < v[2] and v[0] < b[2] and b[1] < v[3] and v[1] < b[3] for v in vboxes)  # noqa: E731
+    tz = R.zone(fc)
     if len(tide) >= 3 and None not in tide:
         for ts, h, high in _extremes(t0, tide, fc.get("tides") or []):
             k = (ts - t0) / 3600
             if 1.5 <= k <= 15:  # an extreme right at 06h would sit on the first bars
-                hhmm = datetime.fromtimestamp(ts, ZoneInfo(fc.get("tz") or "America/Sao_Paulo")).strftime("%Hh%M")
+                hhmm = datetime.fromtimestamp(ts, tz).strftime("%Hh%M")
                 x, y = round(x0 + (k + .5) * cw), round(ty(h * 100))
                 # Below the point; if that would cover a bar's height, above it (2026-12-15:
                 # "relocar o dado, colocando ele acima ao invés de em baixo da linha").
@@ -414,7 +383,6 @@ def _chart_hoje(fc: dict, wins: list[dict]) -> str:
                 g.append(f'<rect x="{x - 38}" y="{y + dy}" width="76" height="16" rx="3" fill="#fff"/>')
                 g.append(_text(x, y + dy + 12, f'{"cheia" if high else "seca"} {hhmm}', 12, weight=600))
     g.append(f'<line class="crisp" x1="{x0}" y1="{base + .5}" x2="{x1}" y2="{base + .5}" stroke="#000" stroke-width="1"/>')
-    tz = ZoneInfo(fc.get("tz") or "America/Sao_Paulo")
     for k in range(0, 16, 3):
         t = datetime.fromtimestamp(t0 + k * 3600, tz)
         g.append(_text(xc(k), base + 15, R.DOW_PT[t.weekday()] if t.hour == 0 else f"{t.hour:02d}h", 12,
@@ -456,7 +424,6 @@ CLOUD_D = "M-12 11 H12 A6.5 6.5 0 0 0 13.5 -1.8 A10 10 0 0 0 -5 -5.5 A7.6 7.6 0 
 def wx_outline(x, cy, cond, storm, tmax) -> str:
     """Day weather as an outline glyph with the max temperature inside: sun = ring with
     rays, cloud, cloud + drops (rain) or + bolt (storm)."""
-    import math
     o = [f'<g transform="translate({x} {cy})" fill="none" stroke="#000" stroke-width="2" '
          'stroke-linecap="round" stroke-linejoin="round">']
     if cond in ("SOL", "LIMPO"):
@@ -642,12 +609,10 @@ def moon_glyph(age: float, r: int = 6) -> str:
 def phase_events(fc: dict, first: int = 1, count: int = 7) -> dict[int, float]:
     """{daily index: phase} for the days on which a principal phase (new 0, first quarter
     .25, full .5, last quarter .75) happens, noon to noon in local time."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
     ts = fc.get("updated_ts")
     if ts is None:
         return {}
-    d0 = datetime.fromtimestamp(ts, ZoneInfo(fc.get("tz") or "UTC")).replace(
+    d0 = datetime.fromtimestamp(ts, R.zone(fc)).replace(
         hour=12, minute=0, second=0, microsecond=0).timestamp()
     out = {}
     for i in range(first, first + count):
@@ -662,7 +627,7 @@ def tlm_arrow(x, y, deg, kind, s=8, halo=False) -> str:
     """Wind arrow pointing where the wind goes: black = terral, white = maral,
     half black (its right half) = lateral. halo: a 2 px white outline, so the arrow
     stays readable over the 25 % area and the night lines."""
-    d = f"M0 {-s} L{n(s * .78)} {s} L0 {n(s * .45)} L{n(-s * .78)} {s} Z"
+    d = _arrow_d(s)
     out = [f'<g transform="translate({round(x)} {round(y)}) rotate({(deg + 180) % 360:.0f})">']
     if halo:
         out.append(f'<path d="{d}" fill="#fff" stroke="#fff" stroke-width="5.8" stroke-linejoin="round"/>')
@@ -670,7 +635,7 @@ def tlm_arrow(x, y, deg, kind, s=8, halo=False) -> str:
            f'<path d="{d}" fill="{"#000" if kind == "T" else "#fff"}" stroke="#000" stroke-width="1.8" '
            'stroke-linejoin="round"/>']
     if kind == "L":
-        out.append(f'<path d="M0 {-s} L{n(s * .78)} {s} L0 {n(s * .45)} Z" fill="#000"/>')
+        out.append(f'<path d="{_arrow_right_half(s)}" fill="#000"/>')
     return "".join(out) + "</g>"
 
 
@@ -681,8 +646,7 @@ def beach_compass(deg, facing, r: int = 19) -> str:
     kind = wind_kind(deg, facing)
     c = r + 2
     pt = lambda b: (c + r * math.sin(math.radians(b)), c - r * math.cos(math.radians(b)))  # noqa: E731
-    parts = ['<defs><pattern id="bc25" width="2" height="2" patternUnits="userSpaceOnUse">'
-             '<rect width="1" height="1" fill="#000"/></pattern></defs>']
+    parts = [_pattern("bc25")]
     if kind == "L":
         a = facing if (deg - facing) % 360 < 180 else facing + 180
         (x1, y1), (x2, y2) = pt(a), pt(a + 180)
@@ -763,7 +727,7 @@ def _wx_band(fc: dict) -> str:
     """Top band (x 250..568): the rain peak of the next 24 h and today's max UV + its hour."""
     cells = []
     n24 = fc.get("next24") or {}
-    rain, t0 = [r for r in (n24.get("rain") or [])[:8]], n24.get("t0")
+    rain, t0 = list((n24.get("rain") or [])[:8]), n24.get("t0")
     if t0 and any(r is not None for r in rain):
         k = max(range(len(rain)), key=lambda i: rain[i] or 0)
         txt = f"chuva<br>às {R._local_hour(fc, t0 + k * 10800):02d}h" if rain[k] else "chuva<br>nas 24 h"
@@ -814,8 +778,6 @@ def _wx_24h(fc: dict) -> list[str]:
     row with the night edges as lines, temperature curve (labels at the high and the
     low), wind curve over a 25 % area with T/L/M arrows every 6 h and the strongest hour
     labelled, rain chance as one strip of 8 cells, hours (the new day's name at 00h)."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
     x0, x1 = WX_X0, WX_X1
     n24 = fc.get("next24") or {}
     t0, temps = n24.get("t0"), (n24.get("temp") or [])[:23]
@@ -884,8 +846,7 @@ def _wx_24h(fc: dict) -> list[str]:
         g.append(f'<rect class="crisp" x="{x0 + .5}" y="225.5" width="{x1 - x0 - 1}" height="15" fill="none" '
                  'stroke="#000" stroke-width="1"/>')
     # hours every 6 h; at midnight the new day's name (its neighbours give way to it)
-    tz = ZoneInfo(fc.get("tz") or "UTC")
-    hours = [datetime.fromtimestamp(t0 + k * 10800, tz) for k in range(8)]
+    hours = [datetime.fromtimestamp(t0 + k * 10800, R.zone(fc)) for k in range(8)]
     mid = next((k for k, t in enumerate(hours) if t.hour == 0), None)
     show = {k for k in range(0, 8, 2) if mid is None or mid % 2 == 0 or abs(k - mid) > 1}
     for k in sorted(show | ({mid} if mid is not None else set())):

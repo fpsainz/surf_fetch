@@ -39,7 +39,7 @@ def test_batches_of_batch_size_one_result_per_spot():
     out = OM.fetch_many(pts(17), batch_size=15, sess=sess)
     assert list(out) == [f"s{i}" for i in range(17)]
     assert all(isinstance(r, dict) and r["hours"] for r in out.values())
-    assert out["s0"]["models_used"] == ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"]
+    assert out["s0"]["models_used"] == ["best_match", "ncep_gfswave025", "ecmwf_ifs", "icon_global", "gfs_seamless"]
     sizes = [n for url, m, n, _ in sess.calls if url == OM.WEATHER_URL]
     assert sizes == [15, 2]
     # per batch: best_match, gfswave016 (400) -> gfswave025, weather = 4 requests
@@ -149,3 +149,45 @@ def test_all_keeps_going_after_unexpected_error(tmp_path, monkeypatch):
     monkeypatch.setattr(surf_fetch, "run_spot", fake_run_spot)
     rc = surf_fetch.main(["--all", "--provider", "surfline", "--spots-file", str(tmp_path / "spots.json")])
     assert seen == ["a", "b", "c"] and rc == 1
+
+
+class LimitedSession(BatchSession):
+    """Open-Meteo over quota: 429 with a long Retry-After on every request."""
+
+    def get(self, url, params=None, timeout=None):
+        self.calls.append((url, params.get("models"), len(params["latitude"].split(",")), params["latitude"]))
+        r = Resp(429, {"error": True, "reason": "Hourly API request limit exceeded"})
+        r.headers["Retry-After"] = "3600"
+        return r
+
+
+def test_rate_limit_stops_all_requests_at_once():
+    """A 429 must not hang (urllib3 slept Retry-After, 2026-12-17) nor be retried per model
+    or per batch: one request, every spot marked RateLimited."""
+    from surf.http import RateLimited
+    sess = LimitedSession()
+    out = OM.fetch_many(pts(17), batch_size=15, sess=sess)
+    assert len(sess.calls) == 1
+    assert all(isinstance(e, RateLimited) for e in out.values())
+    assert "429" in str(out["s0"]) and "Retry-After 3600" in str(out["s0"]) and "Hourly" in str(out["s0"])
+
+
+def test_rate_limited_batch_is_not_retried_spot_by_spot(tmp_path, monkeypatch):
+    from surf import metar
+    from surf.http import RateLimited
+    spots = json.loads((surf_fetch.ROOT / "spots.json").read_text())
+    small = tmp_path / "spots.json"
+    small.write_text(json.dumps({k: spots[k] for k in ("quebra-mar", "maresias")}))
+    single = []
+    monkeypatch.setattr(OM, "fetch_many", lambda points, **kw: {p["key"]: RateLimited("429") for p in points})
+    monkeypatch.setattr(OM, "fetch", lambda *a, **k: single.append(a))
+    monkeypatch.setattr(metar, "live_wind", lambda *a, **k: None)
+    monkeypatch.setattr(surf_fetch, "ROOT", tmp_path)
+    surf_fetch.main(["--all", "--provider", "openmeteo", "--spots-file", str(small)])
+    assert single == []
+
+
+def test_session_does_not_sleep_on_retry_after():
+    from surf.http import make_session
+    retry = make_session().get_adapter("https://x").max_retries
+    assert 429 not in retry.status_forcelist and not retry.respect_retry_after_header

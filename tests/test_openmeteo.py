@@ -13,15 +13,18 @@ def test_requests_all_spectral_components_and_models():
         assert v in OM.MARINE_VARS
     assert {"wind_gusts_10m", "pressure_msl"} <= set(OM.WIND_VARS)
     assert OM.MARINE_US == ("ncep_gfswave016", "ncep_gfswave025")
-    assert set(OM.WIND_MODELS.values()) == {"ecmwf_ifs025", "gfs_seamless"}
-    assert OM.WEIGHTS == {"eu": 0.6, "us": 0.4}
+    assert OM.WIND_MODELS == {"ecmwf": "ecmwf_ifs", "icon": "icon_global"}
+    assert OM.WX_MODELS == {"ecmwf": "ecmwf_ifs", "gfs": "gfs_seamless"}
+    assert OM.WIND_WEIGHTS == {"ecmwf": 0.5, "icon": 0.5} and OM.WAVE_WEIGHTS == {"eu": 0.6, "us": 0.4}
+    assert OM.REQUEST_MODELS == ("ecmwf_ifs", "icon_global", "gfs_seamless")
+    assert {"precipitation", "cloud_cover"} <= set(OM.WX_HOURLY)
 
 
 def test_parse_real_ensemble():
     r = OM.parse(*payloads())
     assert len(r["hours"]) == 72
     h = r["hours"][12]
-    assert set(h["members"]) == {"eu", "us"} and set(h["wind_members"]) == {"eu", "us"}
+    assert set(h["members"]) == {"eu", "us"} and set(h["wind_members"]) == {"ecmwf", "icon"}
     assert len(h["swells"]) == 2 and h["pressure_hpa"] > 950
     assert all(x["gust_kt"] >= x["wind_kt"] - 0.5 for x in r["hours"])
 
@@ -58,7 +61,7 @@ def test_single_member_when_us_missing():
 def test_wind_members_unsuffixed_fallback():
     w = {"hourly": {"time": [1, 2], "wind_speed_10m": [3, 4], "wind_direction_10m": [90, 90],
                     "wind_gusts_10m": [5, 6], "pressure_msl": [1010, 1011]}}
-    assert set(OM._wind_members(w)) == {"eu"}
+    assert set(OM._wind_members(w)) == {"ecmwf"}
 
 
 def test_tides_alternate_and_datum_offset():
@@ -106,7 +109,7 @@ class ModelSession:
 def test_fetch_falls_back_to_gfswave025():
     sess = ModelSession()
     r = OM.fetch(-23.97, -46.35, sess=sess)
-    assert r["models_used"] == ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"]
+    assert r["models_used"] == ["best_match", "ncep_gfswave025", "ecmwf_ifs", "icon_global", "gfs_seamless"]
     assert sess.calls[:3] == ["best_match", "ncep_gfswave016", "ncep_gfswave025"]
 
 

@@ -46,6 +46,37 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
   do GitHub continua ativo como segunda via. GitHub App em vez de token pessoal porque a
   chave não vence e não pede manutenção. Código em `cloudflare/watchdog/`.
   O minuto do cron do GitHub (:15) não mudou: mudar para :12 foi só sugerido.
+- **2026-12-17 · Coleta não espera limite de requisições** ("se melhor e deixa o codigo mais
+  resileinte, faça"). Três execuções travaram até o limite de 15 min do job: o urllib3
+  dormia o `Retry-After` de um HTTP 429 do Open-Meteo, sem teto e sem log. Agora um 429
+  falha na hora e a execução para de chamar o Open-Meteo. Os picos mantêm o último dado
+  publicado e o watchdog repete. O passo de coleta tem limite próprio de 5 min, para que o
+  `finalize` sempre publique o que houver.
+- **2026-12-17 · Vento do motor: ICON + ECMWF 9 km, corrigido pelo METAR** ("sim, crie
+  essas regras"). APIs pagas (Stormglass, Windy, Meteoblue, Climatempo) foram avaliadas e
+  não mostraram vantagem comprovada para Santos; o teste contra o METAR do SBST
+  (15/11–17/12, 342 h) mostrou o ICON global e o ECMWF de 9 km como os melhores do
+  Open-Meteo. Ficou:
+  - vento, rajada e pressão: 50% `icon_global` + 50% `ecmwf_ifs` (antes 60% ECMWF 0,25° +
+    40% GFS). Erro do vetor 4,7 → 4,1 kt. O tempo (céu, chuva, temperatura, UV) continua
+    ECMWF + GFS, porque o UV só vem do GFS;
+  - o METAR, além de substituir o vento do bloco atual, corrige as 3 h seguintes com o
+    erro do modelo na hora da observação, reduzido a 70% por hora. Erro 1 h depois:
+    3,2 kt;
+  - toda segunda-feira o workflow `wind_skill.yml` refaz o teste e mostra a tabela no
+    resumo da execução. Trocar modelos continua dependendo do usuário.
+  As alturas de onda e os parâmetros de `spots.json` não mudaram.
+- **2026-12-17 · Tempo coerente com a chuva** ("inconsistência dessa não é bom, devemos
+  trabalhar melhor essas informações"). A tela Tempo mostrava "Garoa fraca" com 0% de
+  chance: o ECMWF codificou garoa por 0,03 mm/h. Regras:
+  - um código de chuva só fica se a chuva contar: com menos de 0,1 mm/h (1 mm no dia) e
+    chance abaixo de 50%, ou com os modelos discordando e chance abaixo de 20%, vira o
+    céu pela cobertura de nuvens;
+  - no sentido contrário, um código seco com chuva provável (≥ 50%) e volume que conta
+    pega o código de chuva do outro modelo (sexta 18/12: ECMWF "nublado, 0 mm" e GFS
+    "pancadas, 31 mm", 95%);
+  - de dia, o tempo presente do METAR (chuva, garoa, trovoada ou nuvens) decide o "agora".
+  O layout das telas não mudou.
 
 ## Firmware e aparelho
 
@@ -253,6 +284,13 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
     - ~~Referência de altura~~ **retirada** ("ficou ruim, pode retirar").
     - À noite, o nome do dia seguinte ("Qui") toma o lugar do primeiro rótulo de hora, como
       a meia-noite na Surf hoje.
+  - **Faixa do topo (2026-12-17):** a linha que separa os picos "não deve ultrapassar o
+    campo que usávamos para temperatura e índice UV nas outras telas" → ela começa abaixo
+    da faixa do relógio (y=56), alinhada em x com a barra da faixa (x=404). O usuário
+    perguntou se dá para manter a temperatura e o UV: mockup com a faixa igual à da Surf
+    hoje (mesma posição, tempo do Pico 1), e os nomes descem para cada metade. Testados o
+    nome em 20 px (A) e o nome como rótulo em caixa alta, como o "AGORA · 06-09h" da Surf
+    hoje (B, preferida pela crítica). Aguardando escolha.
 - **2026-12-17 · Portal: o mesmo pico não pode ser escolhido duas vezes** ("Implemente
   isso"). Cada lista desativa no celular o pico escolhido na outra; o `/save` já recusava os
   dois iguais e continua recusando. Gravado na placa em 2026-12-17 ("sim, grava o firmware

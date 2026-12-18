@@ -28,7 +28,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from surf import metar, model, openmeteo, quality, surfline, tides
-from surf.http import ProviderError
+from surf.http import ProviderError, RateLimited
 
 ROOT = Path(__file__).resolve().parent
 log = logging.getLogger("surf_fetch")
@@ -113,6 +113,8 @@ def try_openmeteo(cfg: dict) -> dict:
     pre = OM_PREFETCH.pop(cfg["key"], None)
     if isinstance(pre, dict):
         return pre
+    if isinstance(pre, RateLimited):  # a lone retry would be refused too (and cost quota)
+        raise pre
     if pre is not None:  # its batch failed: one more try on its own
         log.warning("open-meteo batch failed for %s (%s): retrying alone", cfg["key"], pre)
     log.info("open-meteo: tide_datum_offset=%s", cfg["tide_datum_offset"])
@@ -232,6 +234,21 @@ def render_frames(fc: dict, w: int, h: int, html=None) -> dict:
     return render.frames(fc, w, h)
 
 
+def live_metar(cfg: dict, now: datetime) -> dict | None:
+    """The spot's fresh METAR (spots.json "metar"), or None. Spots that share a station
+    share one request per run (_METAR_CACHE)."""
+    if not cfg.get("metar"):
+        return None
+    icao, max_age = cfg["metar"], float(cfg.get("metar_max_age_min", metar.MAX_AGE_MIN))
+    if (icao, max_age) not in _METAR_CACHE:
+        _METAR_CACHE[(icao, max_age)] = metar.live_wind(icao, now, max_age)
+    live = _METAR_CACHE[(icao, max_age)]
+    log.info("metar %s: %s", icao,
+             f"{live['kt']:.0f}kt {live['dir']} code {live.get('code')} ({live['age_min']} min old)"
+             if live else "not used")
+    return live
+
+
 def run_spot(cfg: dict, args, html=None) -> int:
     out = args.out or ROOT / "output" / cfg["key"] / "forecast.json"
     log.info("=== %s (%s) ===", cfg["name"], cfg["key"])
@@ -252,14 +269,7 @@ def run_spot(cfg: dict, args, html=None) -> int:
     if prof.facing is None:
         log.warning("no beach 'facing' set: wind can't be classified (cleanliness less precise)")
     tide_source = apply_tide_model(cfg, res)
-    live = None
-    if cfg.get("metar"):
-        icao, max_age = cfg["metar"], float(cfg.get("metar_max_age_min", metar.MAX_AGE_MIN))
-        if (icao, max_age) not in _METAR_CACHE:  # several spots share SBST: one request per run
-            _METAR_CACHE[(icao, max_age)] = metar.live_wind(icao, now, max_age)
-        live = _METAR_CACHE[(icao, max_age)]
-        log.info("metar %s: %s", cfg["metar"],
-                 f"{live['kt']:.0f}kt {live['dir']} ({live['age_min']} min old)" if live else "not used")
+    live = live_metar(cfg, now)
     q = quality.analyze(res, prof, cfg["tz"], now, live_wind=live)
     for day in ("today", "tomorrow"):
         w = q[f"best_window_{day}"]

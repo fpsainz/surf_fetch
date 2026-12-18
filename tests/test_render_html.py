@@ -119,7 +119,7 @@ def test_wind_every_3h_tide_behind_the_bars_and_now_line():
     assert kinds == fc["day"]["wt"][::3] == ["T", "L", "M", "M", "L", "L"]  # SSO and L at Maluf: lateral
     assert ">3 kt</text>" in html and ">ONO</text>" in html
     assert html.index('fill="url(#d25t)"') < html.index('class="crisp bar')  # tide drawn first, behind
-    assert ">seca 12h59</text>" in html and ">cheia 18h36</text>" in html
+    assert ">seca 12h58</text>" in html and ">cheia 18h35</text>" in html
     assert ">AGORA</text>" not in html  # only the line (2026-12-15)
     assert re.search(r'<line x1="[\d.]+" y1="60" x2="[\d.]+" y2="246"', html)
     fc["day"]["w"] = [20] * 16

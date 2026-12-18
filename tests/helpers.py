@@ -34,7 +34,7 @@ def payloads14():
 def om_result(datum_offset=0.8, days14=False):
     marine, weather = payloads14() if days14 else payloads()
     return {"source": "open-meteo", **openmeteo.parse(marine, weather, datum_offset=datum_offset),
-            "models_used": ["best_match", "ncep_gfswave025", "ecmwf_ifs025", "gfs_seamless"], "extra": {}}
+            "models_used": ["best_match", "ncep_gfswave025", "ecmwf_ifs", "icon_global", "gfs_seamless"], "extra": {}}
 
 
 def forecast(spot="quebra-mar", live=None, days14=False, now=None):
