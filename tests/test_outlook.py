@@ -66,8 +66,9 @@ def test_daily_forecast_real_14_days():
     d = days[2]
     assert (d["temp_min"], d["temp_max"], d["condition"], d["precip_prob"]) == (23, 25, "CHUVA", 95)
     assert "uv_max" not in d and "humidity_pct" not in d  # no screen uses them: JSON budget
-    # cold-front day: a 6 s SSE sea; 1.2 m before the short-period loss, Surfline 0.3-0.6 m
-    assert d["surf_max"] == 0.6 and d["period"] == 6
+    # cold-front day: a short SSE sea; 1.2 m before the short-period loss, Surfline 0.3-0.6 m
+    # (7 s since the MFWAM mean swell period is scaled x1.25 to a peak period, 22/12/2026)
+    assert d["surf_max"] == 0.7 and d["period"] == 7
     assert all(e["surf_max"] is not None for e in days)  # GFS-Wave reaches day 14 here
 
 

@@ -80,7 +80,7 @@ def test_long_level_shrinks_the_best_window_box():
 def test_screen1_hero_weather_and_uv():
     fc = fc14()
     html = H.page("forecast", fc)
-    assert '<div class="verdict fit">RUIM</div>' in html and '<div class="hnow">0,2–0,3<small>m</small></div>' in html
+    assert '<div class="verdict fit">RUIM</div>' in html and '<div class="hnow">0,2–0,4<small>m</small></div>' in html
     assert ">27°</span>" in html and "nublado<br>26°–33°" in html
     assert ">UV 1</span>" in html and "índice<br>baixo" in html
     assert "°C</span>" not in html  # no water temperature in the fixture: the item is left out
@@ -89,7 +89,7 @@ def test_screen1_hero_weather_and_uv():
 def test_best_window_only_from_regular_else_next_good_day():
     fc = fc14()
     html = H.page("forecast", fc)  # today's best window is RUIM (2.5): show the next good day instead
-    assert "Melhor" not in html and "<span>Próximo bom</span><b>Sáb 26 · 0,6 m</b>" in html
+    assert "Melhor" not in html and "<span>Próximo bom</span><b>Ter 22 · 0,6 m</b>" in html
     assert 'class="crisp bar win"' not in html
     fc["best_window_today"].update(score=6.4, window="09h-12h")
     fc["best_window_today"]["start"] = fc["day"]["t0"] + 3 * 3600
@@ -107,7 +107,7 @@ def test_chart_covers_the_focus_day_06h_21h():
     hours = re.findall(r'>(\d\dh)</text>', html)
     assert hours == ["06h", "09h", "12h", "15h", "18h", "21h"]
     assert html.count('class="crisp bar') == 16  # one bar per hour
-    assert re.findall(r'class="hv[^"]*"[^>]*>([\d,]+)<', html) == ["0,3", "0,3", "0,4", "0,3", "0,2", "0,4"]
+    assert re.findall(r'class="hv[^"]*"[^>]*>([\d,]+)<', html) == ["0,4", "0,3", "0,5", "0,4", "0,3", "0,5"]
 def test_wind_every_3h_tide_behind_the_bars_and_now_line():
     fc = fc14()
     html = H.page("forecast", fc)

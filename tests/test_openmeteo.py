@@ -197,3 +197,26 @@ def test_parse_weather_hourly_feels_like():
     h = OM.parse_weather(payload)["hourly"]
     assert [h[t]["feels"] for t in sorted(h)] == [pytest.approx(29.4), None]
     assert "apparent_temperature" in OM.WX_HOURLY
+
+
+def test_eu_swell_periods_scaled_to_peak():
+    """MFWAM gives mean swell periods: x1.25 on the EU swell trains only (22/12/2026)."""
+    marine, weather = payloads()
+    assert OM.EU_SWELL_PERIOD_SCALE == 1.25
+    r = OM.parse({"eu": marine["eu"]}, weather)
+    raw = marine["eu"]["hourly"]
+    i = next(k for k, p in enumerate(raw["swell_wave_period"]) if p)
+    h = next(x for x in r["hours"] if x["ts"] == raw["time"][i])
+    assert h["swells"][0]["p"] == pytest.approx(raw["swell_wave_period"][i] * 1.25)
+    ww_p = raw["wind_wave_period"][i]
+    if h["wind_wave"] and ww_p is not None:
+        assert h["wind_wave"]["p"] == pytest.approx(ww_p)  # wind sea untouched
+
+
+def test_us_periods_unscaled_even_as_stand_in():
+    marine, weather = payloads()
+    raw = marine["us"]["hourly"]
+    r = OM.parse({"us": marine["us"]}, weather)  # EU missing: US takes its slot
+    i = next(k for k, p in enumerate(raw["swell_wave_period"]) if p)
+    h = next(x for x in r["hours"] if x["ts"] == raw["time"][i])
+    assert h["swells"][0]["p"] == pytest.approx(raw["swell_wave_period"][i])

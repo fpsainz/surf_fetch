@@ -184,3 +184,232 @@ previsão de 5 dias); só a entrada de ondas muda. Erro médio absoluto em metro
 
   Em mar pequeno, tirar a onda ao largo não melhora o acerto. Num dia com swell, a escolha
   do ponto muda a previsão em até 0,2 m. O vídeo de 22/12 é o que separa as opções.
+
+## Pesquisa de APIs de onda (17/12/2026)
+
+Todas as APIs abertas ou pagas encontradas revendem os mesmos modelos globais que o
+Open-Meteo já entrega (MFWAM, GFS-Wave/WW3, ECMWF WAM, DWD GWAM/ICON-Wave). Só o Surfline
+(LOTUS) e o Waves ("previsão de águas rasas") levam a onda até a praia com batimetria, e
+nenhum dos dois tem API.
+
+| Fonte | Modelos de onda | Acesso | Serve? |
+|---|---|---|---|
+| Open-Meteo (atual) | MFWAM, GFS-Wave, ECMWF WAM, GWAM | grátis, sem chave | já em uso; testados em 17/12 |
+| Stormglass | os mesmos (`meteo:wam`, `noaa:gfs-wave`, `ecmwf:wave`, `dwd:gwam`, `cmems`) + `sg` (escolhe um deles por local) | grátis 10 req/dia; €19/mês 500/dia | sem modelo novo |
+| Windy Point Forecast | `gfsWave`, `iconWave` | chave grátis devolve dados embaralhados; €990/ano | sem modelo novo |
+| SurfMap API | altura + nota por pico; usa dados do Open-Meteo | só por convite; US$ 0–249/mês | sem modelo novo |
+| CPTEC/INPE (XML por cidade, Guarujá = 2245) | WW3 0,25° forçado pelo GFS | grátis, sem chave | só altura e direção, sem período; 5 dias |
+| Copernicus Marine (MFWAM 1/12°) | o mesmo MFWAM, com período de pico e partições | grátis, com cadastro | único ganho: período de pico real (testa a hipótese ×1,25) |
+| Surfline, Waves, Windguru, Surf-forecast | modelos próprios ou os globais | sem API pública; o Surfline bloqueia acesso automático | não |
+
+CPTEC para o Guarujá em 21/12 21h (local): 0,6 m de ESE, subindo; entre Open-Meteo (0,5–0,7 m
+na célula costeira) e os sites.
+
+Conclusão: o "modelo de surf" é o próprio motor (a transformação do mar aberto até a
+praia); os modelos de entrada são os mesmos em todo o mercado aberto. A melhoria possível
+vem da calibração com vídeos e, se valer o cadastro, do período de pico do Copernicus.
+
+## Copernicus e arrebentação física (etapa 1), 17/12/2026
+
+- **Copernicus Marine** (MFWAM 1/12°, `cmems_mod_glo_wav_anfc_0.083deg_PT3H-i`, conta do
+  usuário, login só na máquina): as partições de swell vêm com **período médio** (`VTM01_SW1`);
+  o período de pico (`VTPK`) existe só para o mar total. Em 22/12 09h, na célula costeira:
+  swell 0,61 m, médio 6,8 s; pico do mar 8,6 s (razão 1,26). Confirma que o motor recebe
+  período médio como se fosse de pico (hipótese ×1,25).
+- **Fórmula de Komar & Gaughan** (altura de arrebentação pelo período e pelo ângulo com a
+  normal de 150°), no lugar da perda de período curto, contra os 10 vídeos:
+
+| Variação | Viés | Fator que ajusta aos vídeos | Erro com o fator | 22/12 09h sem fator | 22/12 com o fator |
+|---|---|---|---|---|---|
+| Física pura, entrada no pico | +0,61 m | 0,40 | **0,06** | 0,72–1,08 m | 0,29–0,43 m |
+| Com o abrigo das pontas | +0,46 m | 0,47 | **0,06** | 0,70–1,05 m | 0,33–0,49 m |
+| Entrada a 20 km, com pontas | +0,51 m | 0,44 | 0,07 | 0,75–1,13 m | 0,33–0,50 m |
+| (motor atual, para comparar) | −0,06 m | 1,14 | 0,08 | 0,29–0,42 m | — |
+
+  - A física pura dá para 22/12 o mesmo que o Waves e o Surfline (0,7–1,1 m), mas nos dias
+    filmados dá o dobro ou mais do visto. Os sites parecem não descontar um abrigo local que
+    os vídeos mostram existir.
+  - Com um fator constante (~0,4–0,47), a fórmula acompanha melhor a variação entre os
+    dias (erro 0,06 m contra 0,08 m do motor atual), mas volta a prever ~0,3–0,5 m para
+    22/12.
+  - A dúvida real: esse abrigo local é constante ou muda com o período e a direção? Só a
+    etapa 2 (batimetria) e o vídeo de 22/12 respondem.
+- **Batimetria (GEBCO 2020, ~450 m, via ERDDAP da NOAA)**: em frente ao Maluf (rumo 150°) o
+  fundo é raso e plano: 8 m a 0,6 km, 10 m a 2 km, 15 m a 5 km, 22 m a 8 km. Um swell de
+  9 s (comprimento ~120 m) sente o fundo por ~8 km: atrito e refração nessa plataforma
+  explicam uma perda grande, e ela pode crescer com o período (onda mais longa sente mais o
+  fundo). É o que a tabela da etapa 2 vai medir.
+
+## Etapa 2: fundo do mar por raios (GEBCO), Maluf e Quebra-Mar (18/12/2026)
+
+Método de O'Reilly & Guza: raios reversos saem de um ponto raso em frente ao pico (0,7 km na
+normal da praia; 7,9 m no Maluf, 6,3 m no Quebra-Mar), curvam pela profundidade do GEBCO
+2020 (~450 m) até 30 m, raio que bate em terra é bloqueado (pontas, Ilha Porchat) e há perda
+por atrito de fundo (JONSWAP). A Ilha da Moela não existe no GEBCO (aparece como 15–18 m de
+fundo); entrou pelo contorno do OpenStreetMap e reduz o swell de 180–230° no Maluf em só
+3–5% (espalhamento de 25°, sem difração), sem mudar os resultados abaixo. Saída: tabela de coeficientes por direção e período
+(mar com espalhamento de 25°), aplicada antes da fórmula de Komar & Gaughan. Entrada de
+ondas a 20 km ao largo do Maluf.
+
+Coeficientes (atrito padrão 0,038, período 9 s): Maluf 0,84 de 120° a 160°, 0,70 a 190°
+(Moela), 0,53 a 220°; Quebra-Mar 0,25–0,33 de E, 0,56 a 140°, 0,75–0,76 de 170° a 190°
+(abrigo da baía de Santos). Com atrito alto (0,15), swells longos perdem mais que os curtos
+(Maluf 150°: 0,75 com 5 s, 0,58 com 10 s).
+
+| Atrito, período | Viés nos vídeos | Fator que ajusta | Erro c/ fator | Maluf 22/12 (sem fator / com) | Quebra-Mar 22/12 (sem / com) |
+|---|---|---|---|---|---|
+| 0,038, ×1,0 | +0,57 m | 0,41 | 0,07 | 0,68–1,03 / 0,28–0,43 m | 0,60–0,90 / 0,25–0,37 m |
+| 0,038, ×1,25 | +0,62 m | 0,40 | 0,06 | 0,72–1,08 / 0,29–0,43 m | 0,63–0,95 / 0,25–0,37 m |
+| 0,067, ×1,0 | +0,53 m | 0,44 | 0,07 | 0,64–0,97 / 0,28–0,42 m | 0,54–0,81 / 0,23–0,35 m |
+| 0,15, ×1,0 | +0,41 m | 0,50 | 0,07 | 0,54–0,81 / 0,27–0,40 m | 0,39–0,59 / 0,20–0,29 m |
+| Motor atual | −0,06 m | 1,14 | 0,08 | 0,29–0,42 m | 0,20–0,29 m |
+
+Conclusões:
+
+- O fundo do mar e a física dão para 22/12 o mesmo que o Waves e o Surfline (0,6–1,1 m no
+  Maluf). Mas nos 10 dias filmados a mesma física dá 2 a 2,5× o que foi visto, mesmo com
+  atrito de fundo alto. O fundo do mar (na resolução do GEBCO) não explica a diferença.
+- Ajustada aos vídeos por um fator constante (~0,4–0,5), a física prevê para 22/12
+  praticamente o mesmo que o motor atual. A diferença entre o motor e os sites é de
+  **escala** (quanto mede a onda que o usuário chama de "0,4 m"), não de fundo do mar.
+- Duas leituras possíveis, que o vídeo de 22/12 separa:
+  - vídeo com ~0,3–0,45 m: a escala é constante; o motor e os vídeos estão certos e os
+    sites usam outra medida de altura;
+  - vídeo com ~0,6–1,0 m: a escala muda com o tipo de mar (a fórmula exagera o mar de
+    vento curto dos dias filmados, mas acerta swell); aí a tabela de raios + Komar com um
+    fator por período entra no motor.
+- Quebra-Mar: não há vídeos; o motor atual (0,20–0,29 m) e a física ajustada com o fator do
+  Maluf (0,20–0,37 m) concordam. Precisa de observações próprias para calibrar.
+- Scripts e tabelas ficam fora do repositório até a decisão (scratchpad da sessão).
+
+## Sites contra o motor: 21–22/12 e 29/12 (rodada de 20/12/2026 22h)
+
+O usuário trouxe o Waves e o Surfline (ondas em 21–22/12 e bem maiores em 29/12) e o vídeo
+"Alerta swell de Natal" do Surf Guru, de ~18/12.
+
+| Dia | Motor | Waves | Surfline | Mar total do modelo na célula do pico |
+|---|---|---|---|---|
+| 21/12 | 0,3–0,4 m | 0,7–0,8 m, 8–9 s SSE | 0,3–0,6 m | 0,6–0,8 m |
+| 22/12 | 0,3–0,5 m | 0,8–0,9 m, 9–10 s SE | 0,6–0,9 m (SE 0,9 m 8 s; S 0,6 m 10 s) | 0,7–0,8 m |
+| 29/12 | 0,4–0,5 m | (pago) | 0,9–1,4 m (S 1,6 m 12 s; E 1,1 m 6 s) | 0,8–0,9 m |
+| 30/12 | 0,4–0,6 m, 11 s, nota 4,7 | (pago) | — | 0,8–0,9 m |
+
+- **Mar total.** O mar total dos modelos na célula do pico (0,6–0,9 m) já está perto do
+  que os sites publicam. O motor tira cerca da metade com a atenuação por direção (×0,85
+  no setor 135–195°) e com a perda de período curto. O MFWAM, com 60% da mistura, dá
+  4,5–5,8 s (período médio) nesses dias.
+- **Swell longo de S.** Em 29–30/12 só o GFS-Wave tem o swell longo: 191°, 11–12 s, 1,1 m
+  a 80 km, mas só 0,6 m na célula costeira. O MFWAM acaba em 29/12 sem esse swell. O
+  ECMWF WAM não tem pico ≥ 9 s. O motor junta os trens pela direção e, em 29/12 09h, mistura
+  o mar de SE de 4,5 s do MFWAM com o swell S de 11,8 s do GFS, o que dá um trem de
+  ~7 s.
+- **Swell de Natal do Surf Guru.** O vídeo (previsão oceânica de São Sebastião) mostra 1,3–1,5 m S/SSE com
+  11–13 s em 23–25/12. Nas rodadas de 20/12, nenhum modelo tem swell ≥ 9 s nesses dias:
+  a ondulação parece ter passado para 29–30/12 (ou ter enfraquecido).
+- **Variantes do motor com os dados de 20/12.** Faixa máxima entre 05h e 18h:
+
+| Variante | Entrada | 21/12 | 22/12 | 29/12 | 30/12 |
+|---|---|---|---|---|---|
+| A atual | pico | 0,3–0,4 | 0,3–0,5 | 0,4–0,5 | 0,4–0,6 |
+| B só GFS-Wave | pico | 0,3–0,4 | 0,3–0,5 | 0,5–0,7 (12 s, 5,8) | 0,4–0,6 |
+| C MFWAM período ×1,25 | pico | 0,4–0,5 | 0,4–0,5 (4,1) | 0,4–0,6 | 0,4–0,6 |
+| A atual | 20 km | 0,3–0,5 | 0,4–0,5 | 0,4–0,6 | 0,6–0,9 (5,3) |
+| B só GFS-Wave | 20 km | 0,4–0,6 | 0,5–0,7 | 0,6–0,9 (12 s, 6,0) | 0,6–0,9 |
+| C MFWAM período ×1,25 | 20 km | 0,4–0,6 | 0,4–0,6 (5,2) | 0,5–0,7 | 0,6–0,9 |
+
+  Nenhuma variante chega ao Waves em 22/12 nem ao Surfline em 29/12. As que mais se
+  aproximam usam a entrada a 20 km, que nos vídeos de mar pequeno não errou menos (seção
+  "Posição do pico").
+- **Vídeos de 19–20/12** (no `log.csv` desde 20/12: 19/12 04h56 e 15h11, 20/12 06h27; o de 19/12 09h00 mostra a Enseada e ficou de fora). Em 19/12 o vídeo
+  mostra "mar bem mexido, quase nada" de manhã e nada à tarde. Em 20/12, às 06h27,
+  "condição nenhuma", com dois surfistas na água e quebra rasa de ~0,2–0,4 m nos quadros.
+  Para essa hora, o Waves previa 0,4–0,5 m com nota 8,0; o motor publicou 0,2 m, nota 1,7.
+  Nas três linhas o motor acertou o tamanho (0,2–0,3 m previsto, 0,2–0,4 m visto). O surfista
+  local diz que "não vai ter previsão de onda essa semana".
+- O teste que separa as hipóteses continua sendo 21–22/12 e, se houver vídeo, 29–30/12,
+  primeiro swell longo de S no período filmado.
+
+## Resultado de 22/12/2026: swell que o motor reduziu à metade (5 vídeos)
+
+Vídeos de 21/12 (flat) e de 22/12, no `log.csv` desde 22/12. Em 22/12, três do canal do
+Maluf e um de outra câmera (Surf Brothers, na Pitangueiras, com vista do Maluf; o narrador
+mede o Maluf em "meio metro").
+
+O vídeo `21-12-26_06hs30min` (Surf Brothers) chegou com a data errada (22/12) e foi corrigido
+pelo usuário. Ele ficou **fora** do `log.csv`: às 04h56 de 21/12 o Maluf estava flat, e às
+06h30 o narrador mostra "altas ondas" em outro trecho e diz que no Maluf havia só "umas
+valinhas". A câmera não mostra o Maluf com clareza, e esse vídeo não serve para medir o pico.
+
+| Hora 22/12 | Visto | Nota vídeo | Publicado | Nota motor | METAR |
+|---|---|---|---|---|---|
+| 04h50 | 0,3–0,5 m (escuro, começando) | 2 | 0,3–0,5 m | 2,5 | — |
+| 09h38 | 0,5–0,8 m, vento oeste fraco | 5 | 0,3–0,5 m | 2,5 | 250° 4 kt |
+| 12h30 | 0,4–0,6 m, mexido de leste | 3 | 0,3–0,4 m | 2,5 | 250° 5 kt |
+| 16h59 | 0,5–0,8 m, vento leste | 4 | 0,3–0,5 m | 2,5 | 140° 6 kt |
+
+O Waves (0,8–0,9 m) e o Surfline (0,6–0,9 m) chegaram mais perto: o topo visto (0,8 m)
+fica 0,3 m acima do publicado (0,5 m). Pelo critério marcado acima, o defeito está no motor, não
+na entrada.
+
+**A entrada estava certa.** Na célula do pico (análise de 22/12, 09h): MFWAM Hs 0,88 m (swell
+0,76 m, período médio 6,6 s, 144°), GFS-Wave Hs 0,66 m (swell 0,56 m, 7,5 s, 146°), ECMWF
+WAM Hs 0,72 m com período de **pico** 8,75 s, 152°. Swell de frente para a praia (normal
+145–150°), e o Hs bruto bate com o que se viu.
+
+**Onde o motor cortou** (09h): a mistura deu 0,68 m a 6,9 s, e o motor aplicou:
+
+1. Perda de período curto: fator 0,63 para 6,9 s. O período é o **médio** do MFWAM (60% da
+   mistura); o de pico era ~8,7 s (ECMWF WAM; razão 1,26 no Copernicus em 17/12), que daria
+   0,91. Essa é a maior parte do erro (−30%).
+2. Atenuação por direção ×0,85 no setor 135–195°, mesmo com o swell entrando a 145°, de
+   frente para a praia (−15%).
+3. Resultado: H 0,43 m, faixa 0,35–0,49 m. Abaixo de `min_surfable_m` (0,45), a nota fica
+   travada em 2,5 o dia todo, com terral ou sem ele.
+
+Nos dias de mar pequeno de 14–20/12 o mesmo corte acertou porque o mar era de vento, com
+período curto de verdade (4–5 s no MFWAM). Em 22/12 o motor tratou um swell organizado de
+~9 s como mar de vento de 6–7 s.
+
+O que cada correção teria publicado para 22/12, 09h:
+
+| Variante | Fator período | Faixa |
+|---|---|---|
+| A atual (6,9 s, ×0,85) | 0,63 | 0,35–0,49 m |
+| B período do MFWAM ×1,25 | 0,79 | 0,41–0,59 m |
+| C período de pico real (8,75 s) | 0,91 | 0,46–0,68 m |
+| D C sem o ×0,85 no setor frontal | 0,91 | 0,53–0,78 m |
+
+Contra o visto às 09h38 (0,5–0,8 m) e às 16h59 (0,5–0,8 m), C e D ficam dentro do erro
+de leitura do vídeo (0,1 m); B fica no limite. Falta rodar B, C e D contra as 22 observações (as de mar pequeno não podem piorar) antes
+de mudar o código. D mexe em `spots.json` e precisa do OK do usuário (regra 4).
+
+### Teste das correções contra todas as observações (22/12/2026)
+
+Motor real, perfil atual do `spots.json`, dados de análise do Open-Meteo de 13–23/12 (não a
+previsão de 5 dias); só a entrada de ondas ou o setor frontal mudam. 18 observações com
+altura (4 de 22/12). Erro médio absoluto em metros; a nota é comparada com a do vídeo.
+
+| Variante | Erro topo | Erro base | Viés | Erro nota | Topo mar pequeno | Nota mar pequeno | Topo 22/12 | Nota 22/12 |
+|---|---|---|---|---|---|---|---|---|
+| A atual | 0,13 | 0,09 | −0,08 | 1,13 | 0,10 | 1,09 | 0,23 | 1,25 |
+| B período do MFWAM ×1,25 | 0,11 | 0,09 | 0,00 | 1,20 | 0,09 | 1,19 | 0,15 | 1,25 |
+| C período de pico do ECMWF WAM | 0,11 | **0,07** | 0,00 | 1,24 | 0,10 | 1,20 | 0,15 | 1,40 |
+| D C + ×1,0 em 135–165° | 0,12 | 0,09 | +0,04 | 1,50 | 0,11 | 1,49 | 0,15 | 1,53 |
+| E B + ×1,0 em 135–165° | 0,11 | 0,11 | +0,04 | 1,52 | 0,10 | 1,56 | 0,13 | 1,40 |
+| F A + ×1,0 em 135–165° | 0,11 | 0,07 | −0,04 | 1,11 | 0,09 | 1,11 | 0,20 | 1,10 |
+
+C: o trem a até 35° da direção do ECMWF WAM recebe o período de pico dele, quando maior.
+
+- **Altura**: B e C zeram o viés e baixam o erro do topo em 22/12 de 0,23 para 0,15 m, sem
+  piorar os dias de mar pequeno (0,09–0,10 m, igual ao atual). Em 22/12 dão 0,4–0,7 m contra
+  0,5–0,8 m vistos; a diferença que sobra é próxima da resolução do vídeo.
+- **Setor frontal ×1,0** (D, E, F): pouco ganho em 22/12 e as notas dos dias fracos sobem
+  (erro de nota 1,5). Não compensa com estas observações.
+- **Nota**: nenhuma variante melhora. O erro vem de dois lados: nos dias flat ou quase (vídeo
+  0–1) o motor fica em 2,5 (o teto abaixo do mínimo surfável funciona como piso), e com a
+  altura corrigida alguns dias fracos passam de 2,5 para 4–5 (16/12 08h47, vídeo 3, C dá 4,6).
+  É um ajuste separado da escala da nota, já anotado em 16/12.
+- 21/12 04h56 (flat no vídeo): todas as variantes dão 0,3–0,5 m.
+- Limites: um único dia de swell (4 observações) e dados de análise, não a previsão publicada.
+
+Implementada em 22/12/2026 (`openmeteo.EU_SWELL_PERIOD_SCALE = 1.25`): variante B.

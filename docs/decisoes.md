@@ -85,6 +85,25 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
   pico (145°) está certa. O motor, a mistura de ondas e o `spots.json` ficam como estão;
   candidatos para depois do vídeo: período do MFWAM tratado como médio (×1,25) e entrada
   de ondas tirada ao largo. Detalhes em `docs/calibracao.md`.
+- **2026-12-20 · Correção do motor depois dos vídeos de 21/12 em diante** ("Vamos aguardar
+  os videos de amanha e depois para corrigir o codigo então. Acho que não estamos prevendo
+  as medidas de forma correta"). O Waves, o Surfline e o Surf Guru veem ondas em 21–22/12
+  e um swell longo de S em 29–30/12 que o motor reduz à metade. Os vídeos de 15–20/12 (mar
+  pequeno) ficaram do tamanho que o motor previu. O código muda com os vídeos dos dias de
+  swell. Candidatos: não misturar trens de períodos muito diferentes, tratar o período do
+  MFWAM como médio (×1,25) e tirar o swell longo ao largo (GFS). O usuário dispensou a
+  revisão das linhas de 19–20/12 no `log.csv` ("pode seguir, não preciso revisar").
+- **2026-12-22 · Período do MFWAM tratado como médio (×1,25)** ("sim, implemente a correção
+  do período do MFWAM"). Os vídeos de 22/12 mostraram 0,5–0,8 m no Maluf; o motor publicou
+  0,3–0,5 m e nota 2,5 o dia todo, porque leu o período médio do MFWAM (6,6 s) como período
+  de pico (~8,7 s) e aplicou a perda de período curto a um swell organizado. No teste contra
+  as 18 observações, a correção (variante B) zerou o viés sem piorar os dias de mar pequeno.
+  Ficaram de fora, por ora: período de pico do ECMWF WAM (variante C, empatada, custa uma
+  consulta a mais) e tirar o ×0,85 do setor frontal no `spots.json` (piorou a nota dos dias
+  fracos). A escala da nota (piso de 2,5 nos dias flat) é um ajuste separado, ainda aberto.
+- **2026-12-22 · Vídeo de outra câmera fora da calibração quando não mostra o Maluf.** O
+  vídeo `21-12-26_06hs30min` (data corrigida pelo usuário; chegou como 22/12) ficou fora do
+  `log.csv`: às 04h56 o Maluf estava flat e a câmera mostra outro trecho da praia.
 
 ## Firmware e aparelho
 

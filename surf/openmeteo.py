@@ -11,7 +11,8 @@ UV from `ecmwf_ifs` and `gfs_seamless` 60/40 (WX_MODELS). Weather codes are chec
 against the rain amounts (`coherent_code`).
 
 Wave members are blended 60% EU / 40% US: heights and periods linearly, directions
-as weighted vector means. Swell trains are paired by direction before blending
+as weighted vector means. EU swell periods are scaled by EU_SWELL_PERIOD_SCALE first
+(MFWAM gives mean periods, the engine expects peak periods). Swell trains are paired by direction before blending
 because each model labels "primary/secondary" by its own offshore height.
 Each hour keeps the raw members so quality.py can score model agreement.
 
@@ -65,6 +66,12 @@ PARSE_ERRORS = (KeyError, IndexError, TypeError, ValueError, AttributeError)
 MARINE_EU = ("best_match",)
 MARINE_US = ("ncep_gfswave016", "ncep_gfswave025")
 WAVE_WEIGHTS = {"eu": 0.6, "us": 0.4}
+# MFWAM swell periods are MEAN periods (Open-Meteo has no swell peak period for it); the
+# engine's short-period loss expects a peak period. Copernicus at the Maluf cell gave
+# peak/mean 1.26 (17/12/2026); on 22/12 the engine read a ~9 s swell as 6.6 s and halved
+# it. Swell trains of the EU member only (not wind sea, not the US member, also not when
+# the US member stands in for a missing EU one). Decision 22/12/2026, docs/calibracao.md.
+EU_SWELL_PERIOD_SCALE = 1.25
 # Wind (+ gusts, pressure): ICON global (13 km) and ECMWF IFS at its native 9 km, 50/50.
 # Against the SBST METAR (15/11-17/12/2026, 342 h) this mix had a vector error of
 # 4.1 kt vs 4.7 kt for the former ECMWF 0.25 + GFS blend (scripts/wind_skill.py).
@@ -145,18 +152,20 @@ def pair_swells(a: list[dict], b: list[dict]) -> list[tuple[dict | None, dict | 
 
 
 # ------------------------------------------------------------------- parse
-def _marine_member(payload: dict) -> dict[int, dict]:
+def _marine_member(payload: dict, swell_period_scale: float = 1.0) -> dict[int, dict]:
     ts = _series(payload, "time")
 
-    def train(prefix, i):
+    def train(prefix, i, scale=1.0):
         h = _at(_series(payload, f"{prefix}_height"), i)
         if h is None:
             return None
-        return {"h": h, "p": _at(_series(payload, f"{prefix}_period"), i),
+        p = _at(_series(payload, f"{prefix}_period"), i)
+        return {"h": h, "p": None if p is None else p * scale,
                 "d": _at(_series(payload, f"{prefix}_direction"), i)}
     out = {}
     for i, t in enumerate(ts):
-        swells = [s for s in (train(TRAINS["swell"], i), train(TRAINS["swell2"], i)) if s]
+        swells = [s for s in (train(TRAINS["swell"], i, swell_period_scale),
+                              train(TRAINS["swell2"], i, swell_period_scale)) if s]
         ww = train(TRAINS["wind_wave"], i)
         if not swells and ww is None:
             continue  # beyond this model's horizon: no wave data at all this hour
@@ -199,12 +208,14 @@ def _wind_members(payload: dict) -> dict[str, dict[int, dict]]:
 
 def parse(marine: dict[str, dict], weather: dict, *, datum_offset: float = 0.0) -> dict:
     """marine: {"eu": payload, "us": payload?}. -> provider-normalized result."""
+    scale = {"eu": EU_SWELL_PERIOD_SCALE}
     if "eu" not in marine or not _has_waves(marine["eu"]):
         if "us" in marine and _has_waves(marine["us"]):
             marine = {"eu": marine["us"]}  # degrade to the only member we have
+            scale = {}                     # GFS-Wave periods are left as they come
         else:
             raise ProviderError("Open-Meteo marine returned only nulls (point on land?)")
-    members = {k: _marine_member(v) for k, v in marine.items() if _has_waves(v)}
+    members = {k: _marine_member(v, scale.get(k, 1.0)) for k, v in marine.items() if _has_waves(v)}
     winds = _wind_members(weather)
     ts_all = sorted(set().union(*members.values()))
 

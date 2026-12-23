@@ -136,7 +136,9 @@ módulo para calibrar sem mexer na lógica.
      muita energia na plataforma rasa de Santos/Guarujá e refratam mal para dentro da
      baía. `f = 0.45` até 5 s, subindo em curva suave (*smoothstep*) até `1.0` em 10 s:
      6 s ≈ 0.51, 7 s ≈ 0.64, 8 s ≈ 0.81, 9 s ≈ 0.94. Vale para **todos os trens**,
-     porque o modelo costuma rotular um mar de frente fria de 6 s como "swell".
+     porque o modelo costuma rotular um mar de frente fria de 6 s como "swell". `T` é o
+     período de pico: o período médio dos swells do MFWAM entra ×1,25 (ver "Combinação
+     das ondas" no provedor Open-Meteo).
    - **Caso que motivou:** quinta 17/12 no Maluf, vaga SSE de 6.5 s. O motor dava 1.2 m,
      contra 0.3–0.6 m do Surfline e 0.4–0.5 m do Waves. Agora dá 0.4–0.6 m. As duas
      observações de 14/12 também ficaram mais perto: 0.40–0.59 m às 05h (observado
@@ -377,6 +379,14 @@ aí as chaves perdem o sufixo e ficam ambíguas.
 - **Combinação das ondas:** 60% EU / 40% US. Altura e período em média linear, direções
   em média vetorial. Antes da média, os swells dos dois modelos são **pareados por
   direção**, porque cada modelo rotula primário/secundário pela própria altura em mar aberto.
+- **Período do MFWAM ×1,25** (`openmeteo.EU_SWELL_PERIOD_SCALE`, decisão de 22/12/2026): o
+  MFWAM entrega o período **médio** dos swells, e a perda por período curto do motor espera
+  o período de **pico** (no Copernicus, pico/médio = 1,26 na célula do Maluf). Vale só para
+  os trens de swell do membro EU: o mar de vento e o GFS-Wave ficam como vêm, mesmo quando o
+  GFS-Wave ocupa o lugar de um EU ausente. Caso que motivou: em 22/12 o motor leu um swell de
+  ~9 s como 6,6 s e publicou 0,3–0,5 m; os vídeos mostraram 0,5–0,8 m. Com a correção, o
+  teste contra as 18 observações de vídeo baixou o erro do topo de 0,13 para 0,11 m e o viés
+  de −0,08 para 0,00 m, sem piorar os dias de mar pequeno (`docs/calibracao.md`).
 - **Por que ICON + ECMWF 9 km no vento** (decisão de 17/12/2026): contra o vento medido
   no SBST (15/11–17/12/2026, 342 h), o erro do vetor foi 4,1 kt, contra 4,7 kt da mistura
   anterior (ECMWF 0,25° + GFS). O resultado se repetiu nas duas metades do período. O
