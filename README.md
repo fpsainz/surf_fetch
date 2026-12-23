@@ -79,7 +79,7 @@ anterior desse pico **não** é sobrescrito, então o ESP32 continua com o últi
 |---|---|
 | `surfline_spot_id` | `spotId` de 24 caracteres. Com ele o coletor chama `wave`/`wind`/`tides`/`conditions` direto, sem `/search/site` (a chave antiga `surfline_id` ainda é aceita) |
 | `facing` | para onde a praia "olha" (graus, rumo ao mar). Vento vindo do mar (±45°) é `Onshore`, da terra (±45°) é `Offshore`, e o resto é `Cross-shore` |
-| `min_surfable_m` | abaixo dessa altura efetiva a nota fica limitada a 2.5 (RUIM), mesmo com terral perfeito; abaixo da metade dela é `FLAT` (nota de 0 a 1.9, proporcional à altura) |
+| `min_surfable_m` | abaixo dessa altura efetiva a nota fica limitada a uma rampa de 2.0 a 2.5 (RUIM), mesmo com terral perfeito; abaixo da metade dela é `FLAT` (nota de 0 a 1.9, proporcional à altura); acima da metade a nota nunca fica abaixo de 2.0 |
 | `directional_attenuation` | setores `[min°, max°, fator]` da direção do swell (de onde vem). Limites inclusivos em graus inteiros (a direção é arredondada); vale o primeiro que casar; `min > max` atravessa o norte (ex.: `[340, 20, f]`) |
 | `attenuation_default` | fator para qualquer ângulo fora dos setores |
 | `ideal_tide` | faixa de maré boa (`min_m`/`max_m`, no datum já corrigido) e tendência preferida `RISING`/`FALLING`/`ANY` |
@@ -159,10 +159,13 @@ módulo para calibrar sem mexer na lógica.
    - Rajada acima de 22 kt tira −25.
 5. **Nota (`score`, 0–10):**
    `10 × (0.40·tamanho + 0.35·(período+energia) + 0.25·maré) × (0.35 + 0.65·limpeza)`.
-   A limpeza multiplica a nota, então mar mexido derruba qualquer ondulação. Abaixo de
-   `min_surfable_m` a nota é limitada a 2.5; abaixo da metade dele o mar é **FLAT** pela
-   altura, qualquer que seja o vento ou a maré (nota de 0 a 1.9, proporcional à altura;
-   `FLAT_FRACTION`, `FLAT_CAP`). Rótulos: `FLAT` < 2, `RUIM` < 4,
+   A limpeza multiplica a nota, então mar mexido derruba qualquer ondulação. Abaixo da
+   metade de `min_surfable_m` o mar é **FLAT** pela altura, qualquer que seja o vento ou a
+   maré (nota de 0 a 1.9, proporcional à altura; `FLAT_FRACTION`, `FLAT_CAP`). Da metade
+   até o mínimo, o teto sobe em rampa de 2.0 a 2.5 com a altura (`SUB_MIN_FLOOR`,
+   `SUB_MIN_CAP`). **FLAT é só mar sem ondas** (decisão de 22/12/2026): com altura acima
+   do limite do flat a nota nunca fica abaixo de 2.0, por pior que seja o vento ou a maré,
+   e nenhum dia surfável aparece como FLAT. Rótulos: `FLAT` < 2, `RUIM` < 4,
    `REGULAR` < 6, `BOM` < 8, `CLÁSSICO`.
 6. **Maré:** interpolação na série horária. Tendência `ENCHENDO`/`VAZANDO`/`PARADA`
    (|Δ| < 4 cm/h). Dentro de `ideal_tide` vale 1.0, caindo linearmente até 0 a 50 cm fora

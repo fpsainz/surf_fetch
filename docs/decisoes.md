@@ -104,6 +104,13 @@ As imagens aprovadas das telas estão em [`telas/`](telas/).
 - **2026-12-22 · Vídeo de outra câmera fora da calibração quando não mostra o Maluf.** O
   vídeo `21-12-26_06hs30min` (data corrigida pelo usuário; chegou como 22/12) ficou fora do
   `log.csv`: às 04h56 o Maluf estava flat e a câmera mostra outro trecho da praia.
+- **2026-12-22 · FLAT é só mar sem ondas; rampa da nota até o mínimo** ("não marcar como
+  FLAT nenhum dia surfável. Flat é quando o mar não tem ondas rampa de 0 a 2,5"). Mantém o
+  limite do FLAT pela altura de 16/12 (metade do `min_surfable_m`, nota de 0 a 1,9). Da
+  metade até o mínimo, o teto da nota sobe de 2,0 a 2,5 com a altura (antes era 2,5 fixo).
+  Com altura acima do limite do flat, a nota nunca fica abaixo de 2,0 (`SUB_MIN_FLOOR`),
+  mesmo com vento ou maré ruins: um dia surfável não aparece como FLAT. Recusadas as
+  variantes que punham FLAT em dias pequenos mas surfáveis (F2, F3 em `docs/calibracao.md`).
 
 ## Firmware e aparelho
 

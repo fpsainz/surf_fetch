@@ -346,3 +346,18 @@ def test_day_view_has_hourly_wind():
     assert all(lo <= hi for lo, hi in zip(d["lo"], d["h"]))
     assert all(isinstance(v, int) for v in d["w"] + d["wd"])
     assert set(d["wt"]) <= {"T", "L", "M"}
+
+
+def test_score_ramp_below_min_and_no_flat_with_waves():
+    """22/12/2026: FLAT only without waves (< half the minimum); from there to the minimum
+    the cap ramps 2.0 -> 2.5, and with waves the score never drops below 2.0."""
+    from surf import quality as Q
+    kw = dict(period=12, energy=10, clean=100, tide_s=1.0, min_s=0.4)
+    assert Q.final_score(h=0.1, **kw) == pytest.approx(0.9, abs=0.05)   # 1.9 * 0.1/0.2
+    assert Q.rating(Q.final_score(h=0.19, **kw)) == "FLAT"
+    assert Q.final_score(h=0.2, **kw) == 2.0
+    assert Q.final_score(h=0.3, **kw) == 2.2  # 2.0 + 0.5 * 0.5 = 2.25 -> rounds to 2.2
+    assert Q.final_score(h=0.39, **kw) == pytest.approx(2.5, abs=0.05)
+    bad = dict(kw, clean=0, tide_s=0.0, period=5, energy=0)
+    for h in (0.2, 0.3, 0.6, 1.5):
+        assert Q.final_score(h=h, **bad) >= 2.0 and Q.rating(Q.final_score(h=h, **bad)) != "FLAT"

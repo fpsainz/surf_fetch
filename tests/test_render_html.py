@@ -139,7 +139,7 @@ def test_14d_arrows_follow_the_swell_direction():
     rot = [float(r) for r in re.findall(r"translate\(\d+ 237\) rotate\(([\d.]+)\)", html)]
     want = [(render.CARD_DEG[d["swell_card"]] + 180) % 360 for d in fc["daily_forecast"] if d.get("swell_card")]
     assert rot == want and len(rot) == 14
-    assert rot[4] == 0  # Sáb 19, swell from S: the arrow points north (where it travels)
+    assert rot[6] == 0  # Seg 21, swell from S: the arrow points north (where it travels)
 def test_weather_page_now_24h_and_week():
     fc = fc14()
     html = H.page("weather", fc)

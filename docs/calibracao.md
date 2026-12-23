@@ -413,3 +413,31 @@ C: o trem a até 35° da direção do ECMWF WAM recebe o período de pico dele, 
 - Limites: um único dia de swell (4 observações) e dados de análise, não a previsão publicada.
 
 Implementada em 22/12/2026 (`openmeteo.EU_SWELL_PERIOD_SCALE = 1.25`): variante B.
+
+## Nota nos dias flat: teste de escalas (22/12/2026)
+
+Motor atual (com o período do MFWAM ×1,25), mesmos dados de análise, 19 observações com nota.
+Hoje, abaixo de `min_surfable_m` (0,45 m) a nota fica travada em 2,5 (RUIM) até 0,5 × mínimo
+(0,225 m), onde começa o FLAT pela altura (decisão de 16/12).
+
+| Variante | Erro nota | Vídeo 0–1 (8) | Vídeo 2–5 (11) |
+|---|---|---|---|
+| A atual | 1,22 | 1,66 | 0,89 |
+| F1 FLAT até 0,7 × mínimo | 1,09 | 1,45 | 0,84 |
+| F2 rampa 0 → 2,5 entre 0,5 e 1,0 × mínimo | 0,90 | 0,66 | 1,07 |
+| F3 rampa 1,0 → 2,5 entre 0,6 e 1,0 × mínimo | 0,94 | 0,89 | 0,98 |
+
+- O erro vem quase todo dos dias de vídeo 0–1, que hoje saem RUIM 2,5. Com F2 ou F3, 7 dos
+  8 passam a FLAT.
+- Custo: com 0,29–0,40 m no motor há vídeos 1 e vídeos 2–3 (17/12 09h07, 0,30 m, vídeo 2;
+  16/12 04h51, 0,34 m, vídeo 1). A altura sozinha não separa esses dias, e F2/F3 também põem
+  FLAT em 3–4 dias pequenos mas surfáveis (vídeo 2–3).
+- Os vídeos 0–1 são quase todos de madrugada (04h50–05h), escuros; parte da nota baixa
+  pode ser a luz, não o mar.
+- Os dias acima do mínimo (14/12 e 22/12) não mudam em nenhuma variante.
+
+Escolha do usuário (22/12/2026): nenhum dia surfável como FLAT. Implementada a variante G:
+FLAT de 0 a 1,9 abaixo de 0,5 × mínimo (como em 16/12), rampa de 2,0 a 2,5 até o mínimo e
+piso de 2,0 com onda acima do limite do flat. Erro de nota 1,22 → 1,12 (vídeo 0–1: 1,66 →
+1,49; vídeo 2–5: 0,89 → 0,85). Os dias de vídeo 0–1 com 0,3–0,4 m no motor continuam RUIM
+(2,2–2,4): a altura do motor não os separa dos dias pequenos surfáveis.

@@ -38,6 +38,11 @@ SUB_MIN_CAP = 2.5
 # FLAT pela altura (16/12/2026): abaixo de FLAT_FRACTION do mínimo surfável o mar é flat
 # qualquer que seja o vento ou a maré; a nota vai de 0 a FLAT_CAP, proporcional à altura.
 FLAT_FRACTION, FLAT_CAP = 0.5, 1.9
+# Rampa até o mínimo (22/12/2026): "Flat é quando o mar não tem ondas"; nenhum dia surfável
+# sai FLAT. Entre FLAT_FRACTION e o mínimo surfável o teto sobe de SUB_MIN_FLOOR a
+# SUB_MIN_CAP com a altura, e com onda acima do limite do flat a nota nunca fica abaixo de
+# SUB_MIN_FLOOR (o limite de FLAT em RATINGS), por pior que seja o vento ou a maré.
+SUB_MIN_FLOOR = 2.0
 SLACK_M_PER_H = 0.04
 TREND_PT = {"RISING": "ENCHENDO", "FALLING": "VAZANDO", "SLACK": "PARADA"}
 WIND_PT = {"Offshore": "Terral", "Onshore": "Maral", "Cross-shore": "Lateral"}
@@ -249,12 +254,13 @@ def final_score(*, h: float, period: float | None, energy: float, clean: int,
     p = 0.7 * period_score(period) + 0.3 * clamp(energy / 8)
     base = 0.40 * s + 0.35 * p + 0.25 * tide_s
     score = 10 * base * (0.35 + 0.65 * clean / 100)
-    if h < min_s:
-        score = min(score, SUB_MIN_CAP)
     flat_h = FLAT_FRACTION * min_s
     if h < flat_h:
-        score = min(score, FLAT_CAP * h / flat_h)
-    return round(clamp(score, 0, 10), 1)
+        return round(clamp(min(score, FLAT_CAP * h / flat_h), 0, 10), 1)
+    if h < min_s:
+        t = (h - flat_h) / (min_s - flat_h)
+        score = min(score, SUB_MIN_FLOOR + (SUB_MIN_CAP - SUB_MIN_FLOOR) * t)
+    return round(clamp(max(score, SUB_MIN_FLOOR), 0, 10), 1)
 
 
 # --------------------------------------------------------------- confidence
